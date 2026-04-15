@@ -78,6 +78,11 @@ export default function LandingPage() {
       desc: "Pelajari implementasi OTP dan pastikan akses digital kamu tetap terlindungi dengan aman.",
       diff: "Menengah", xp: 400, time: "45 detik", available: true,
     },
+    {
+      id: "soceng", label: "SocEng Chat",
+      desc: "Identifikasi manipulasi psikologis lewat simulasi chat. Waspada modus penipu mengirim APK berkedok resi paket!",
+      diff: "Menengah", xp: 350, time: "90 detik", available: true,
+    },
   ];
 
   return (

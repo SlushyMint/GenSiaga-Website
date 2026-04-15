@@ -135,9 +135,9 @@ export default function TwoFAGame() {
       if (timerRef.current) clearInterval(timerRef.current);
       if (otpTimerRef.current) clearInterval(otpTimerRef.current);
       const timeBonus = 0;
-      completeGame(totalScore, totalXP + timeBonus);
+      completeGame(totalScore, totalXP + timeBonus, roundResult === "success");
     }
-  }, [timeLeft, completeGame, totalScore, totalXP]);
+  }, [timeLeft, completeGame, totalScore, totalXP, roundResult]);
 
   // Handle digit input
   const handleDigitChange = (index: number, value: string) => {

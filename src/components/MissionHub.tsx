@@ -3,10 +3,10 @@
 import { useGame } from "@/context/GameContext";
 import Image from "next/image";
 import { useState } from "react";
-import { Lock, Clock, Zap, ChevronRight, Shield, Mail, KeyRound, Fingerprint, Trophy, ArrowUpRight, CheckCircle2, User } from "lucide-react";
+import { Lock, Clock, Zap, ChevronRight, Shield, Mail, KeyRound, Fingerprint, Trophy, ArrowUpRight, CheckCircle2, User, Package } from "lucide-react";
 
 interface Quest {
-  id: "phishing" | "password" | "2fa";
+  id: "phishing" | "password" | "2fa" | "soceng";
   icon: React.ReactNode;
   title: string;
   subtitle: string;
@@ -54,6 +54,18 @@ const QUESTS: Quest[] = [
     time: "45 detik",
     available: true,
     tags: ["2FA", "Account Security"],
+  },
+  {
+    id: "soceng",
+    icon: <Package size={22} />,
+    title: "SocEng Chat",
+    subtitle: "Scam Simulator",
+    description: "Identifikasi manipulasi psikologis via chat. Jangan terkecoh penipu bermodus pengiriman paket!",
+    difficulty: "Menengah",
+    xp: 350,
+    time: "90 detik",
+    available: true,
+    tags: ["Scam", "Social Engineering"],
   },
 ];
 
@@ -203,17 +215,17 @@ export default function MissionHub() {
             <div className="hub-progress__info">
               <p className="hub-progress__label">Progress Kamu</p>
               <p className="hub-progress__detail">
-                {completedCount}/3 Quest Selesai — Selesaikan semua untuk unlock badge eksklusif
+                {completedCount}/{QUESTS.length} Quest Selesai — Selesaikan semua untuk unlock badge eksklusif
               </p>
             </div>
             <div className="hub-progress__bar-wrapper">
               <div className="hub-progress__bar">
                 <div
                   className="hub-progress__bar-fill"
-                  style={{ width: `${(completedCount / 3) * 100}%` }}
+                  style={{ width: `${(completedCount / QUESTS.length) * 100}%` }}
                 />
               </div>
-              <span className="hub-progress__bar-text">{Math.round((completedCount / 3) * 100)}%</span>
+              <span className="hub-progress__bar-text">{Math.round((completedCount / QUESTS.length) * 100)}%</span>
             </div>
           </div>
         </section>

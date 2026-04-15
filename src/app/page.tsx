@@ -1,4 +1,5 @@
 "use client";
+// Force TS cache refresh
 
 import { GameProvider, useGame } from "@/context/GameContext";
 import LandingPage from "@/components/LandingPage";
@@ -7,6 +8,7 @@ import PhishingGame from "@/components/PhishingGame";
 import PasswordGame from "@/components/PasswordGame";
 import TwoFAGame from "@/components/TwoFAGame";
 import ResultsPage from "@/components/ResultsPage";
+import SocEngGame from "@/components/SocEngGame";
 
 function GameRouter() {
   const { view, currentGame } = useGame();
@@ -21,6 +23,7 @@ function GameRouter() {
       case "phishing": return <PhishingGame />;
       case "password": return <PasswordGame />;
       case "2fa": return <TwoFAGame />;
+      case "soceng": return <SocEngGame />;
       default: return <MissionHub />;
     }
   }

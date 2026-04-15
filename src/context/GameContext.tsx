@@ -3,12 +3,13 @@
 import React, { createContext, useContext, useState, useCallback } from "react";
 
 export type View = "landing" | "hub" | "game" | "results";
-export type GameId = "phishing" | "password" | "2fa";
+export type GameId = "phishing" | "password" | "2fa" | "soceng";
 
 const GAME_TIMERS: Record<GameId, number> = {
   phishing: 60,
   password: 90,
   "2fa": 45,
+  soceng: 90,
 };
 
 export interface GameState {
@@ -28,7 +29,7 @@ interface GameContextType extends GameState {
   startAsGuest: (name?: string) => void;
   selectGame: (gameId: GameId) => void;
   flagFound: (flagId: string, points: number) => void;
-  completeGame: (finalScore: number, finalXP: number) => void;
+  completeGame: (finalScore: number, finalXP: number, isWin?: boolean) => void;
   goToHub: () => void;
   setTimeLeft: (t: number | ((prev: number) => number)) => void;
 }
@@ -84,9 +85,9 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const completeGame = useCallback((finalScore: number, finalXP: number) => {
+  const completeGame = useCallback((finalScore: number, finalXP: number, isWin: boolean = true) => {
     setState((prev) => {
-      const newCompleted = prev.currentGame && !prev.completedQuests.includes(prev.currentGame)
+      const newCompleted = isWin && prev.currentGame && !prev.completedQuests.includes(prev.currentGame)
         ? [...prev.completedQuests, prev.currentGame]
         : prev.completedQuests;
 
