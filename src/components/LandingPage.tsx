@@ -4,7 +4,7 @@ import { useGame } from "@/context/GameContext";
 import Image from "next/image";
 import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { Lock, ArrowUpRight, Clock, Zap, ChevronRight, Trophy, Crown, Medal, X, RefreshCw } from "lucide-react";
+import { Lock, ArrowUpRight, Clock, Zap, ChevronRight, Trophy, Crown, Medal, X, RefreshCw, User } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
 interface LeaderboardEntry {
@@ -96,6 +96,7 @@ export default function LandingPage() {
         <Image src="/logo.png" alt="GenSiaga" width={120} height={36} priority className="landing-header__logo" />
         
         <div className="landing-header__user">
+          <User size={14} color="#4ade80" strokeWidth={2.5} />
           <span className="landing-header__user-label">Guest User</span>
           <div className="landing-header__user-avatar">
             <ArrowUpRight size={14} strokeWidth={2.5} />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, XCircle, Sparkles } from "lucide-react";
+import { CheckCircle2, XCircle, Sparkles, Info } from "lucide-react";
 
 interface RedFlag {
   id: string;
@@ -19,66 +19,103 @@ interface Props {
 
 export default function FeedbackPopup({ flag, isCorrect, onClose }: Props) {
   const [visible, setVisible] = useState(false);
+  const [countdown, setCountdown] = useState(4);
 
   useEffect(() => {
     setVisible(true);
+
+    const countInterval = setInterval(() => {
+      setCountdown((c) => (c > 1 ? c - 1 : 1));
+    }, 1000);
+
     const t = setTimeout(() => {
       setVisible(false);
       setTimeout(onClose, 300);
     }, 4000);
-    return () => clearTimeout(t);
+
+    return () => {
+      clearTimeout(t);
+      clearInterval(countInterval);
+    };
   }, [onClose]);
 
+  const accent = isCorrect ? "#4ADE80" : "#ef4444";
+  const accentDim = isCorrect ? "rgba(74,222,128,0.10)" : "rgba(239,68,68,0.10)";
+  const accentBorder = isCorrect ? "rgba(74,222,128,0.25)" : "rgba(239,68,68,0.25)";
+  const bg = isCorrect ? "rgba(8,18,10,0.97)" : "rgba(18,8,8,0.97)";
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(0,0,0,0.5)", backdropFilter: "blur(4px)" }}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: "rgba(0,0,0,0.55)", backdropFilter: "blur(6px)" }}
+    >
       <div
         onClick={onClose}
-        className="max-w-md w-full rounded-2xl p-6 cursor-pointer"
+        className="w-full max-w-md rounded-2xl cursor-pointer overflow-hidden"
         style={{
-          background: isCorrect ? "rgba(10,20,12,0.95)" : "rgba(20,10,10,0.95)",
-          border: `1px solid ${isCorrect ? "rgba(74,222,128,0.3)" : "rgba(239,68,68,0.3)"}`,
-          boxShadow: `0 0 60px ${isCorrect ? "rgba(74,222,128,0.15)" : "rgba(239,68,68,0.15)"}, 0 25px 60px rgba(0,0,0,0.7)`,
-          transform: visible ? "scale(1) translateY(0)" : "scale(0.95) translateY(10px)",
+          background: bg,
+          border: `1px solid ${accentBorder}`,
+          boxShadow: `0 0 60px ${accentDim}, 0 25px 60px rgba(0,0,0,0.8)`,
+          transform: visible ? "scale(1) translateY(0)" : "scale(0.95) translateY(12px)",
           opacity: visible ? 1 : 0,
           transition: "all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
         }}
       >
-        {/* Header */}
-        <div className="flex items-center gap-3 mb-4">
-          {isCorrect ? (
-            <div className="w-10 h-10 rounded-full flex items-center justify-center flex-none"
-              style={{ background: "rgba(74,222,128,0.15)", border: "1px solid rgba(74,222,128,0.3)" }}>
-              <CheckCircle2 size={20} className="text-[#4ADE80]" />
-            </div>
-          ) : (
-            <div className="w-10 h-10 rounded-full flex items-center justify-center flex-none"
-              style={{ background: "rgba(239,68,68,0.15)", border: "1px solid rgba(239,68,68,0.3)" }}>
-              <XCircle size={20} className="text-[#ef4444]" />
-            </div>
-          )}
-          <div>
-            <h3 className="font-bold text-base" style={{ color: isCorrect ? "#4ADE80" : "#ef4444" }}>
+        {/* ── Header ── */}
+        <div
+          className="flex items-center gap-3 px-5 py-4"
+          style={{ borderBottom: `1px solid ${accentBorder}`, background: accentDim }}
+        >
+          <div
+            className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0"
+            style={{ background: accentDim, border: `1px solid ${accentBorder}` }}
+          >
+            {isCorrect
+              ? <CheckCircle2 size={20} style={{ color: accent }} />
+              : <XCircle size={20} style={{ color: accent }} />
+            }
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <h3 className="font-bold text-base leading-tight" style={{ color: accent }}>
               {isCorrect ? "Red Flag Ditemukan!" : "Bukan Red Flag"}
             </h3>
             {isCorrect && (
               <div className="flex items-center gap-1 mt-0.5">
-                <Sparkles size={11} className="text-[#4ADE80]" />
-                <span className="text-xs font-semibold text-[#4ADE80]/80">+{flag.points} poin</span>
+                <Sparkles size={11} style={{ color: accent }} />
+                <span className="text-xs font-semibold" style={{ color: `${accent}cc` }}>
+                  +{flag.points} poin
+                </span>
               </div>
             )}
           </div>
         </div>
 
-        {/* Explanation */}
-        <p className="text-sm leading-relaxed text-white/60 mb-4">
-          {flag.explanation}
-        </p>
+        {/* ── Explanation ── */}
+        <div className="px-5 py-4">
+          <div
+            className="flex gap-3 rounded-xl p-4"
+            style={{ background: accentDim, border: `1px solid ${accentBorder}` }}
+          >
+            <Info size={16} className="flex-shrink-0 mt-0.5" style={{ color: `${accent}cc` }} />
+            <p className="text-sm leading-relaxed" style={{ color: "rgba(255,255,255,0.85)" }}>
+              {flag.explanation}
+            </p>
+          </div>
+        </div>
 
-        {/* Dismiss hint */}
-        <p className="text-[0.65rem] text-white/20 text-center">
-          Klik untuk tutup · Auto-dismiss 4 detik
-        </p>
+        {/* ── Footer ── */}
+        <div
+          className="px-5 py-2.5 flex items-center justify-between"
+          style={{ borderTop: `1px solid ${accentBorder}` }}
+        >
+          <span className="text-[0.65rem]" style={{ color: "rgba(255,255,255,0.25)" }}>
+            Klik untuk tutup
+          </span>
+          <span className="text-[0.65rem]" style={{ color: "rgba(255,255,255,0.25)" }}>
+            Auto-dismiss {countdown} detik
+          </span>
+        </div>
       </div>
     </div>
   );

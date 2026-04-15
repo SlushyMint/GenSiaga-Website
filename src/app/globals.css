@@ -306,10 +306,31 @@ body {
   z-index: 0;
 }
 
+@keyframes ambientFloatTop {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(30px, 40px) scale(1.05); }
+}
+
+@keyframes ambientFloatBottom {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(-40px, -30px) scale(1.1); }
+}
+
+@keyframes lineDrift1 {
+  0%, 100% { transform: rotate(2deg) translateY(0); opacity: 0.8; }
+  50% { transform: rotate(2deg) translateY(-15px); opacity: 1; }
+}
+
+@keyframes lineDrift2 {
+  0%, 100% { transform: rotate(-1.5deg) translateY(0); opacity: 0.6; }
+  50% { transform: rotate(-1.5deg) translateY(10px); opacity: 1; }
+}
+
 .landing-bg__glow {
   position: absolute;
   border-radius: 50%;
   filter: blur(100px);
+  will-change: transform;
 }
 
 .landing-bg__glow--top {
@@ -318,6 +339,7 @@ body {
   width: 400px;
   height: 400px;
   background: rgba(74, 222, 128, 0.04);
+  animation: ambientFloatTop 15s ease-in-out infinite;
 }
 
 .landing-bg__glow--bottom {
@@ -326,6 +348,7 @@ body {
   width: 500px;
   height: 500px;
   background: rgba(74, 222, 128, 0.025);
+  animation: ambientFloatBottom 18s ease-in-out infinite reverse;
 }
 
 .landing-bg__line {
@@ -333,6 +356,7 @@ body {
   width: 120%;
   height: 1px;
   left: -10%;
+  will-change: transform, opacity;
 }
 
 .landing-bg__line--1 {
@@ -340,12 +364,14 @@ body {
   background: linear-gradient(90deg, transparent, rgba(74, 222, 128, 0.15), transparent);
   transform: rotate(2deg);
   box-shadow: 0 0 15px rgba(74, 222, 128, 0.2);
+  animation: lineDrift1 8s ease-in-out infinite;
 }
 
 .landing-bg__line--2 {
   top: 90%;
   background: linear-gradient(90deg, transparent, rgba(74, 222, 128, 0.1), transparent);
   transform: rotate(-1.5deg);
+  animation: lineDrift2 10s ease-in-out infinite;
 }
 
 /* ── Header ── */
@@ -1119,6 +1145,7 @@ body {
   position: absolute;
   border-radius: 50%;
   filter: blur(120px);
+  will-change: transform;
 }
 
 .hub-bg__glow--1 {
@@ -1127,6 +1154,7 @@ body {
   width: 500px;
   height: 500px;
   background: rgba(74, 222, 128, 0.03);
+  animation: ambientFloatTop 18s ease-in-out infinite;
 }
 
 .hub-bg__glow--2 {
@@ -1135,6 +1163,7 @@ body {
   width: 400px;
   height: 400px;
   background: rgba(74, 222, 128, 0.02);
+  animation: ambientFloatBottom 20s ease-in-out infinite reverse;
 }
 
 .hub-bg__line {
@@ -1142,12 +1171,19 @@ body {
   width: 120%;
   height: 1px;
   left: -10%;
+  will-change: transform, opacity;
+}
+
+@keyframes lineDriftHub {
+  0%, 100% { transform: rotate(1.5deg) translateY(0); opacity: 0.7; }
+  50% { transform: rotate(1.5deg) translateY(12px); opacity: 1; }
 }
 
 .hub-bg__line--1 {
   top: 25%;
   background: linear-gradient(90deg, transparent, rgba(74, 222, 128, 0.1), transparent);
   transform: rotate(1.5deg);
+  animation: lineDriftHub 12s ease-in-out infinite;
 }
 
 /* ── Header ── */

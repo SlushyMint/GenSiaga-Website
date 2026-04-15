@@ -3,7 +3,7 @@
 import { useGame } from "@/context/GameContext";
 import Image from "next/image";
 import { useState } from "react";
-import { Lock, Clock, Zap, ChevronRight, Shield, Mail, KeyRound, Fingerprint, Trophy, ArrowUpRight, CheckCircle2 } from "lucide-react";
+import { Lock, Clock, Zap, ChevronRight, Shield, Mail, KeyRound, Fingerprint, Trophy, ArrowUpRight, CheckCircle2, User } from "lucide-react";
 
 interface Quest {
   id: "phishing" | "password" | "2fa";
@@ -78,7 +78,7 @@ export default function MissionHub() {
         <Image src="/logo.png" alt="GenSiaga" width={120} height={36} priority className="hub-header__logo" />
 
         <div className="hub-header__user">
-          <div className="hub-header__status" />
+          <User size={14} color="#4ade80" strokeWidth={2.5} />
           <span className="hub-header__user-label">{guestName}</span>
           <div className="hub-header__user-avatar">
             <ArrowUpRight size={14} strokeWidth={2.5} />

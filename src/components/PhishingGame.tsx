@@ -143,7 +143,8 @@ export default function PhishingGame() {
   useEffect(() => {
     if (foundCorrect.length === totalCorrectFlags && !gameOver) {
       setGameOver(true);
-      setTimeout(() => handleComplete(), 1200);
+      // Wait for the last popup to finish (4s display + 0.3s close animation) before completing
+      setTimeout(() => handleComplete(), 4800);
     }
   }, [foundCorrect.length, totalCorrectFlags, gameOver, handleComplete]);
 
