@@ -5,7 +5,7 @@ import Image from "next/image";
 import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Lock, ArrowUpRight, Clock, Zap, ChevronRight, Trophy, Crown, Medal, X, RefreshCw, User } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase/client";
 
 interface LeaderboardEntry {
   rank: number;
@@ -26,6 +26,7 @@ export default function LandingPage() {
     setLbLoading(true);
     setLbError("");
     try {
+      const supabase = createClient();
       const { data, error } = await supabase
         .from("leaderboard")
         .select("name, score")

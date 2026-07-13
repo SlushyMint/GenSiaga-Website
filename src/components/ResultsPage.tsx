@@ -3,8 +3,9 @@
 import { useGame } from "@/context/GameContext";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { Trophy, Zap, Target, Award, ChevronRight, ArrowUpRight, Shield, Crown, Medal } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import Link from "next/link";
+import { Trophy, Zap, Target, Award, ChevronRight, ArrowUpRight, Shield, Crown, Medal, LogIn } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 
 /* ─── Particle Celebration (subtle, matches dark theme) ─── */
 function useParticles(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
@@ -101,34 +102,49 @@ export default function ResultsPage() {
   }, []);
 
   const [leaderboard, setLeaderboard] = useState<{rank: number, name: string, score: number}[]>([]);
+  // null = not yet determined, true = saved to the real leaderboard, false = guest (not logged in)
+  const [scoreSaved, setScoreSaved] = useState<boolean | null>(null);
   const hasSubmittedRef = useRef(false);
 
-  // Sync with Supabase Leaderboard
+  // Sync with Supabase Leaderboard.
+  // Writes now require a logged-in account (leaderboard RLS only allows a
+  // user to insert/update their own row, keyed by user_id — see
+  // supabase/migrations/0001_lock_down_leaderboard_rls.sql). Guests can still
+  // play and see the leaderboard; they just don't get saved to it.
   useEffect(() => {
     if (hasSubmittedRef.current) return;
     hasSubmittedRef.current = true;
 
     async function syncLeaderboard() {
-      if (!guestName || guestName === "Guest User") return;
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-      // 1. Fetch current player's existing score
-      const { data: existingPlayer } = await supabase
-        .from("leaderboard")
-        .select("score")
-        .eq("name", guestName)
-        .maybeSingle();
-      
-      const previousScore = existingPlayer ? existingPlayer.score : 0;
-      const newTotalScore = previousScore + score;
-      
-      // 2. Upsert updated score
-      if (score > 0 || !existingPlayer) {
-        await supabase
+      if (user) {
+        // 1. Fetch this account's existing score
+        const { data: existingPlayer } = await supabase
           .from("leaderboard")
-          .upsert({ name: guestName, score: newTotalScore }, { onConflict: "name" });
+          .select("score")
+          .eq("user_id", user.id)
+          .maybeSingle();
+
+        const previousScore = existingPlayer ? existingPlayer.score : 0;
+        const newTotalScore = previousScore + score;
+
+        // 2. Upsert updated score, scoped to this account
+        if (score > 0 || !existingPlayer) {
+          const displayName = guestName && guestName !== "Guest User" ? guestName : (user.email ?? "Agent");
+          await supabase
+            .from("leaderboard")
+            .upsert({ user_id: user.id, name: displayName, score: newTotalScore }, { onConflict: "user_id" });
+        }
+        setScoreSaved(true);
+      } else {
+        setScoreSaved(false);
       }
 
-      // 3. Fetch top scores
+      // 3. Fetch top scores (public read — works whether or not this player is logged in)
       const { data: topPlayers } = await supabase
         .from("leaderboard")
         .select("name, score")
@@ -287,6 +303,17 @@ export default function ResultsPage() {
             </table>
           </div>
         </section>
+
+        {/* ── Guest score-not-saved notice ── */}
+        {scoreSaved === false && (
+          <div className="results-guest-banner" role="status">
+            <LogIn size={16} className="results-guest-banner__icon" />
+            <span>
+              Skormu belum tersimpan ke papan peringkat.{" "}
+              <Link href="/login">Masuk</Link> atau <Link href="/register">daftar</Link> untuk menyimpan progresmu.
+            </span>
+          </div>
+        )}
 
         {/* ── B2B Lead Form ── */}
         <section className="results-form-section">
