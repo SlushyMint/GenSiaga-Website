@@ -1,18 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { CheckCircle2, XCircle, Sparkles, Info } from "lucide-react";
-
-interface RedFlag {
-  id: string;
-  label: string;
-  explanation: string;
-  points: number;
-  type: "correct" | "decoy";
-}
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, XCircle, Sparkles, Info, X } from "lucide-react";
+import type { PhishingWarningSign } from "@/lib/scoring/types";
 
 interface Props {
-  flag: RedFlag;
+  flag: PhishingWarningSign;
   isCorrect: boolean;
   onClose: () => void;
 }
@@ -20,9 +13,14 @@ interface Props {
 export default function FeedbackPopup({ flag, isCorrect, onClose }: Props) {
   const [visible, setVisible] = useState(false);
   const [countdown, setCountdown] = useState(4);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    setVisible(true);
+    previouslyFocusedRef.current = document.activeElement as HTMLElement | null;
+    closeBtnRef.current?.focus();
+
+    const raf = requestAnimationFrame(() => setVisible(true));
 
     const countInterval = setInterval(() => {
       setCountdown((c) => (c > 1 ? c - 1 : 1));
@@ -33,11 +31,26 @@ export default function FeedbackPopup({ flag, isCorrect, onClose }: Props) {
       setTimeout(onClose, 300);
     }, 4000);
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+
     return () => {
+      cancelAnimationFrame(raf);
       clearTimeout(t);
       clearInterval(countInterval);
+      document.removeEventListener("keydown", onKeyDown);
+      previouslyFocusedRef.current?.focus();
     };
   }, [onClose]);
+
+  const trapTab = (e: React.KeyboardEvent) => {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      closeBtnRef.current?.focus();
+    }
+  };
 
   const accent = isCorrect ? "#4ADE80" : "#ef4444";
   const accentDim = isCorrect ? "rgba(74,222,128,0.10)" : "rgba(239,68,68,0.10)";
@@ -51,6 +64,10 @@ export default function FeedbackPopup({ flag, isCorrect, onClose }: Props) {
     >
       <div
         onClick={onClose}
+        onKeyDown={trapTab}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="feedback-popup-title"
         className="w-full max-w-md rounded-2xl cursor-pointer overflow-hidden"
         style={{
           background: bg,
@@ -77,7 +94,7 @@ export default function FeedbackPopup({ flag, isCorrect, onClose }: Props) {
           </div>
 
           <div className="flex-1 min-w-0">
-            <h3 className="font-bold text-base leading-tight" style={{ color: accent }}>
+            <h3 id="feedback-popup-title" className="font-bold text-base leading-tight" style={{ color: accent }}>
               {isCorrect ? "Red Flag Ditemukan!" : "Bukan Red Flag"}
             </h3>
             {isCorrect && (
@@ -89,6 +106,20 @@ export default function FeedbackPopup({ flag, isCorrect, onClose }: Props) {
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            ref={closeBtnRef}
+            aria-label="Tutup notifikasi"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer"
+            style={{ background: accentDim, border: `1px solid ${accentBorder}`, color: accent }}
+          >
+            <X size={16} />
+          </button>
         </div>
 
         {/* ── Explanation ── */}
@@ -112,7 +143,7 @@ export default function FeedbackPopup({ flag, isCorrect, onClose }: Props) {
           <span className="text-[0.65rem]" style={{ color: "rgba(255,255,255,0.25)" }}>
             Klik untuk tutup
           </span>
-          <span className="text-[0.65rem]" style={{ color: "rgba(255,255,255,0.25)" }}>
+          <span aria-hidden="true" className="text-[0.65rem]" style={{ color: "rgba(255,255,255,0.25)" }}>
             Auto-dismiss {countdown} detik
           </span>
         </div>

@@ -1,82 +1,60 @@
 "use client";
 
-import { useGame } from "@/context/GameContext";
+import { useGame, type GameId } from "@/context/GameContext";
 import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
-import { Trophy, Zap, Target, Award, ChevronRight, ArrowUpRight, Shield, Crown, Medal, LogIn } from "lucide-react";
+import { Trophy, Zap, Target, Award, ChevronRight, ArrowUpRight, Shield, Crown, Medal, LogIn, RotateCcw } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import confetti from "canvas-confetti";
+import AppHeader from "@/components/AppHeader";
+import AuroraBackground from "@/components/AuroraBackground";
 
-/* ─── Particle Celebration (subtle, matches dark theme) ─── */
-function useParticles(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
+const QUEST_META: Record<GameId, { subtitle: string; lossSubtitle: string; badgeName: string }> = {
+  phishing: {
+    subtitle: "Kamu berhasil mengidentifikasi semua red flags dan mengalahkan email phisher.",
+    lossSubtitle: "Kamu belum berhasil mendeteksi semua red flags kali ini — email phishing ini berhasil mengelabuimu. Pelajari lagi dan coba sekali lagi!",
+    badgeName: "Phish Hunter",
+  },
+  password: {
+    subtitle: "Kamu berhasil meracik kata sandi yang kuat dan tahan serangan brute-force.",
+    lossSubtitle: "Waktu habis sebelum semua tantangan password selesai. Pelajari pola sandi yang kuat dan coba lagi!",
+    badgeName: "Password Pro",
+  },
+  "2fa": {
+    subtitle: "Kamu berhasil mengamankan akun dengan Two-Factor Authentication sebelum waktu habis.",
+    lossSubtitle: "Waktu verifikasi OTP habis. Ketepatan waktu sangat penting dalam mengamankan akun — coba lagi!",
+    badgeName: "OTP Guardian",
+  },
+  soceng: {
+    subtitle: "Kamu berhasil mengenali manipulasi psikologis dan menghindari modus penipuan pengiriman paket.",
+    lossSubtitle: "Kamu terjebak modus penipuan kali ini — kenali tanda-tandanya dan coba lagi!",
+    badgeName: "Scam Buster",
+  },
+};
+
+/* ─── One-shot "Neon Circuit" confetti burst (green + violet) — only for a win ─── */
+function useResultConfetti(fire: boolean) {
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
-
-    const particles: {
-      x: number; y: number; size: number;
-      vx: number; vy: number; alpha: number; color: string; decay: number;
-    }[] = [];
-
-    // Subtle green/white particles instead of neon confetti
-    const colors = ["#4ade80", "#22c55e", "#86efac", "#ffffff", "#a7f3d0"];
-    
-    for (let i = 0; i < 80; i++) {
-      particles.push({
-        x: canvas.width / 2 + (Math.random() - 0.5) * 300,
-        y: canvas.height * 0.3,
-        size: Math.random() * 3 + 1,
-        vx: (Math.random() - 0.5) * 5,
-        vy: -Math.random() * 6 - 2,
-        alpha: 1,
-        color: colors[Math.floor(Math.random() * colors.length)],
-        decay: Math.random() * 0.008 + 0.004,
-      });
-    }
-
-    let raf: number;
-    const animate = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      let alive = false;
-      for (const p of particles) {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += 0.06;
-        p.alpha -= p.decay;
-        if (p.alpha > 0) {
-          alive = true;
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, p.alpha);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-          ctx.fillStyle = p.color;
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-      if (alive) raf = requestAnimationFrame(animate);
-    };
-    animate();
-    return () => cancelAnimationFrame(raf);
-  }, [canvasRef]);
+    if (!fire) return;
+    const colors = ["#4ade80", "#a855f7", "#d946ef", "#ffffff"];
+    // Two side cannons converging toward the score — a quick, one-shot pop.
+    // `disableForReducedMotion` makes canvas-confetti honor the OS setting.
+    const common = { particleCount: 60, startVelocity: 42, ticks: 140, scalar: 0.9, colors, disableForReducedMotion: true, zIndex: 5 };
+    confetti({ ...common, angle: 60, spread: 60, origin: { x: 0, y: 0.55 } });
+    confetti({ ...common, angle: 120, spread: 60, origin: { x: 1, y: 0.55 } });
+    confetti({ particleCount: 50, spread: 90, startVelocity: 34, origin: { x: 0.5, y: 0.4 }, colors, disableForReducedMotion: true, zIndex: 5, scalar: 0.85 });
+    return () => confetti.reset();
+  }, [fire]);
 }
 
-
-
 export default function ResultsPage() {
-  const { guestName, score, xp, goToHub } = useGame();
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { guestName, score, xp, currentGame, goToHub, lastResultWin } = useGame();
   const [displayScore, setDisplayScore] = useState(0);
   const [displayXP, setDisplayXP] = useState(0);
-  const [xpBarWidth, setXpBarWidth] = useState("0%");
   const [formState, setFormState] = useState({ institution: "", email: "", submitted: false, error: "" });
+  const questMeta = QUEST_META[currentGame ?? "phishing"];
 
-  useParticles(canvasRef);
+  useResultConfetti(lastResultWin);
 
   // Animate counters
   useEffect(() => {
@@ -94,12 +72,6 @@ export default function ResultsPage() {
     }, interval);
     return () => clearInterval(t);
   }, [score, xp]);
-
-  // Animate XP bar
-  useEffect(() => {
-    const timeout = setTimeout(() => setXpBarWidth("72%"), 500);
-    return () => clearTimeout(timeout);
-  }, []);
 
   const [leaderboard, setLeaderboard] = useState<{rank: number, name: string, score: number}[]>([]);
   // null = not yet determined, true = saved to the real leaderboard, false = guest (not logged in)
@@ -159,6 +131,8 @@ export default function ResultsPage() {
     syncLeaderboard();
   }, [guestName, score]);
 
+  const PILOT_PROGRAM_EMAIL = "muhammadshumin36@gmail.com";
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formState.institution.trim() || !formState.email.trim()) {
@@ -169,6 +143,11 @@ export default function ResultsPage() {
       setFormState((p) => ({ ...p, error: "Format email tidak valid!" }));
       return;
     }
+    const subject = encodeURIComponent(`Pilot Program GenSiaga — ${formState.institution}`);
+    const body = encodeURIComponent(
+      `Nama Institusi: ${formState.institution}\nEmail Institusi: ${formState.email}\n\nTertarik dengan program pilot GenSiaga untuk institusi kami.`
+    );
+    window.location.href = `mailto:${PILOT_PROGRAM_EMAIL}?subject=${subject}&body=${body}`;
     setFormState((p) => ({ ...p, submitted: true, error: "" }));
   };
 
@@ -181,37 +160,32 @@ export default function ResultsPage() {
 
   return (
     <div className="results-root">
-      {/* Particle canvas */}
-      <canvas ref={canvasRef} className="results-canvas" />
+      <AuroraBackground variant="dual" />
 
-      {/* Background */}
-      <div className="results-bg">
-        <div className="results-bg__glow results-bg__glow--1" />
-        <div className="results-bg__glow results-bg__glow--2" />
-      </div>
-
-      {/* Header */}
-      <header className="results-header">
-        <Image src="/logo.png" alt="GenSiaga" width={110} height={34} priority className="results-header__logo" />
-        <button onClick={goToHub} id="btn-play-again" className="results-header__btn">
-          Main Lagi
-          <ChevronRight size={15} />
-        </button>
-      </header>
+      <AppHeader
+        homeHref="/hub"
+        displayNameOverride={guestName || undefined}
+        actions={
+          <button onClick={goToHub} id="btn-play-again" className="app-header__cta">
+            Main Lagi
+            <ChevronRight size={15} />
+          </button>
+        }
+      />
 
       <div className="results-content">
         
         {/* ── Hero ── */}
         <section className="results-hero">
-          <div className="results-hero__badge">
+          <div className={`results-hero__badge ${lastResultWin ? "" : "results-hero__badge--loss"}`}>
             <Shield size={12} />
-            <span>Quest Selesai</span>
+            <span>{lastResultWin ? "Quest Selesai" : "Percobaan Selesai"}</span>
           </div>
           <h1 className="results-hero__title">
-            Luar biasa, <span className="results-hero__name">{guestName}</span>!
+            {lastResultWin ? "Luar biasa" : "Coba lagi"}, <span className="results-hero__name">{guestName}</span>!
           </h1>
           <p className="results-hero__subtitle">
-            Kamu berhasil mengidentifikasi semua red flags dan mengalahkan email phisher.
+            {lastResultWin ? questMeta.subtitle : questMeta.lossSubtitle}
           </p>
         </section>
 
@@ -231,22 +205,15 @@ export default function ResultsPage() {
             </div>
             <div className="results-card__value">+{displayXP}</div>
             <div className="results-card__label">XP Diperoleh</div>
-            <div className="results-card__xp-bar">
-              <div className="results-card__xp-fill" style={{ width: xpBarWidth }} />
-            </div>
-            <div className="results-card__xp-levels">
-              <span>Level 2</span>
-              <span>Level 3</span>
-            </div>
           </div>
 
-          <div className="results-card results-card--badge">
+          <div className={`results-card results-card--badge ${lastResultWin ? "" : "results-card--badge-loss"}`}>
             <div className="results-card__badge-icon">
-              <Award size={28} />
+              {lastResultWin ? <Award size={28} /> : <RotateCcw size={28} />}
             </div>
-            <div className="results-card__badge-name">Phish Hunter</div>
-            <div className="results-card__label">Badge Diperoleh</div>
-            <div className="results-card__badge-tag">Eksklusif</div>
+            {lastResultWin && <div className="results-card__badge-name">{questMeta.badgeName}</div>}
+            <div className="results-card__label">{lastResultWin ? "Badge Diperoleh" : "Belum Diperoleh"}</div>
+            <div className="results-card__badge-tag">{lastResultWin ? "Eksklusif" : "Coba Lagi"}</div>
           </div>
         </section>
 
@@ -320,9 +287,8 @@ export default function ResultsPage() {
           {formState.submitted ? (
             <div className="results-form__success">
               <div className="results-form__success-icon"><Shield size={28} /></div>
-              <h3 className="results-form__success-title">Permintaan Terkirim!</h3>
-              <p className="results-form__success-text">Tim kami akan segera menghubungi institusi Anda untuk jadwal demo eksklusif.</p>
-              <div className="results-form__success-badge">Pilot Program Dijadwalkan</div>
+              <h3 className="results-form__success-title">Aplikasi Email Terbuka</h3>
+              <p className="results-form__success-text">Kami membuka aplikasi email kamu dengan detail institusi terisi otomatis — silakan kirim untuk menghubungi tim kami.</p>
             </div>
           ) : (
             <>
@@ -338,7 +304,7 @@ export default function ResultsPage() {
                   Dapatkan Trial Gratis 3 Bulan
                 </p>
                 <p className="results-form__desc">
-                  Bergabunglah dengan 50+ institusi pendidikan yang sudah mempercayakan keamanan digital siswanya kepada GenSiaga.
+                  Hadirkan simulasi keamanan digital ini untuk seluruh siswa di institusi Anda — pantau kemajuan mereka secara terukur.
                 </p>
               </div>
 

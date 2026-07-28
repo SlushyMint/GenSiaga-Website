@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 import { signIn } from "./actions";
+import AuroraBackground from "@/components/AuroraBackground";
 
 export default async function LoginPage({
   searchParams,
@@ -12,9 +13,7 @@ export default async function LoginPage({
 
   return (
     <div className="auth-root">
-      <div className="auth-bg">
-        <div className="auth-bg__glow" />
-      </div>
+      <AuroraBackground variant="violet" />
 
       <div className="auth-card">
         <Image src="/logo.png" alt="GenSiaga" width={130} height={40} priority className="auth-logo" />

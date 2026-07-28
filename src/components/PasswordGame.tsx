@@ -3,33 +3,20 @@
 import { useGame } from "@/context/GameContext";
 import { useEffect, useRef, useState, useCallback } from "react";
 import Image from "next/image";
+import { createClient } from "@/lib/supabase/client";
+import { submitPasswordMixAttempt } from "@/lib/attempts/actions";
+import { scorePasswordMixAttempt, evaluatePasswordCheck } from "@/lib/scoring/passwordMix";
+import type { PasswordMixScenarioContent } from "@/lib/scoring/types";
+import { useAnnouncer } from "@/lib/a11y/useAnnouncer";
 import {
   ArrowLeft, Clock, Zap, Shield, ShieldCheck, ShieldAlert, ShieldX,
   Eye, EyeOff, RefreshCw, CheckCircle2, XCircle, AlertTriangle,
-  Lock, Unlock, Info, ChevronRight, User, Key, KeyRound
+  Lock, Info, KeyRound
 } from "lucide-react";
 
-/* ─── Password Strength Logic ─── */
-interface StrengthCheck {
-  id: string;
-  label: string;
-  test: (pw: string) => boolean;
-  points: number;
-  tip: string;
-}
+const SCENARIO_SLUG = "password-mix";
 
-const CHECKS: StrengthCheck[] = [
-  { id: "length8", label: "Minimal 8 karakter", test: (pw) => pw.length >= 8, points: 30, tip: "Password yang lebih panjang jauh lebih sulit dibobol." },
-  { id: "length12", label: "12+ karakter (bonus)", test: (pw) => pw.length >= 12, points: 40, tip: "12 karakter membutuhkan jutaan tahun untuk brute-force." },
-  { id: "uppercase", label: "Huruf besar (A-Z)", test: (pw) => /[A-Z]/.test(pw), points: 25, tip: "Campuran huruf besar memperbanyak kombinasi yang mungkin." },
-  { id: "lowercase", label: "Huruf kecil (a-z)", test: (pw) => /[a-z]/.test(pw), points: 25, tip: "Variasi karakter membuat password lebih unpredictable." },
-  { id: "number", label: "Angka (0-9)", test: (pw) => /[0-9]/.test(pw), points: 25, tip: "Angka menambah complexity, tapi jangan hanya di akhir!" },
-  { id: "special", label: "Karakter spesial (!@#$%)", test: (pw) => /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(pw), points: 35, tip: "Simbol membuat password hampir mustahil ditebak dictionary attack." },
-  { id: "no_common", label: "Bukan password umum", test: (pw) => !["password", "123456", "qwerty", "admin", "letmein", "welcome", "monkey", "master", "dragon", "login", "abc123", "password123"].includes(pw.toLowerCase()), points: 30, tip: "Password umum ada di setiap wordlist hacker." },
-  { id: "no_sequence", label: "Tidak ada urutan beruntun", test: (pw) => !/(.)\1{2,}/.test(pw) && !/(?:abc|bcd|cde|def|efg|123|234|345|456|567|678|789)/.test(pw.toLowerCase()), points: 30, tip: "Urutan seperti '123' atau 'abc' mudah ditebak." },
-];
-
-/* ─── Crack Time Estimator ─── */
+/* ─── Crack Time Estimator (cosmetic only — not scored, stays local) ─── */
 function estimateCrackTime(pw: string): { time: string; level: number } {
   if (pw.length === 0) return { time: "—", level: 0 };
   let poolSize = 0;
@@ -50,39 +37,71 @@ function estimateCrackTime(pw: string): { time: string; level: number } {
   return { time: "Jutaan tahun 🔒", level: 5 };
 }
 
-/* ─── Challenge Rounds ─── */
-interface Challenge {
-  id: number;
-  scenario: string;
-  account: string;
-  hint: string;
-  minScore: number;
-  icon: string;
-}
-
-const CHALLENGES: Challenge[] = [
-  { id: 1, scenario: "Buat password untuk akun media sosial", account: "Instagram", hint: "Jangan gunakan nama atau tanggal lahir!", minScore: 100, icon: "📱" },
-  { id: 2, scenario: "Amankan akun email utama kamu", account: "Gmail", hint: "Email adalah kunci semua akun — buat ekstra kuat!", minScore: 160, icon: "📧" },
-  { id: 3, scenario: "Lindungi akun bank digital", account: "BCA Mobile", hint: "Akun finansial butuh password terkuat. Gunakan passphrase!", minScore: 200, icon: "🏦" },
-];
-
 export default function PasswordGame() {
-  const { score, xp, completeGame, goToHub, timeLeft, setTimeLeft, guestName } = useGame();
+  const { completeGame, goToHub, timeLeft, setTimeLeft } = useGame();
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [currentRound, setCurrentRound] = useState(0);
-  const [roundScores, setRoundScores] = useState<number[]>([]);
-  const [submitted, setSubmitted] = useState(false);
+  const [completedPasswords, setCompletedPasswords] = useState<string[]>([]);
   const [showTip, setShowTip] = useState<string | null>(null);
   const [totalScore, setTotalScore] = useState(0);
-  const [totalXP, setTotalXP] = useState(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const strengthAnnounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { politeRef, assertiveRef, announce } = useAnnouncer();
 
-  const challenge = CHALLENGES[currentRound];
-  const passedChecks = CHECKS.filter((c) => c.test(password));
+  // ── Scenario content: fetched from the versioned `scenarios` table
+  // instead of hardcoded CHECKS/CHALLENGES arrays.
+  const [scenario, setScenario] = useState<{ version: number; content: PasswordMixScenarioContent } | null>(null);
+  const [loadingScenario, setLoadingScenario] = useState(true);
+  const [scenarioError, setScenarioError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [saveError, setSaveError] = useState(false);
+
+  const startTimeRef = useRef<number>(Date.now());
+  const hasSubmittedRef = useRef(false);
+  const [clientToken] = useState<string>(() => crypto.randomUUID());
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadScenario() {
+      setLoadingScenario(true);
+      setScenarioError(null);
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("scenarios")
+        .select("version, content")
+        .eq("slug", SCENARIO_SLUG)
+        .eq("status", "published")
+        .order("version", { ascending: false })
+        .limit(1)
+        .single();
+
+      if (cancelled) return;
+
+      if (error || !data) {
+        setScenarioError("Gagal memuat skenario. Coba lagi.");
+        setLoadingScenario(false);
+        return;
+      }
+
+      setScenario({ version: data.version, content: data.content as PasswordMixScenarioContent });
+      startTimeRef.current = Date.now();
+      setLoadingScenario(false);
+    }
+
+    loadScenario();
+    return () => { cancelled = true; };
+  }, [retryKey]);
+
+  const checks = scenario?.content.checks ?? [];
+  const rounds = scenario?.content.rounds ?? [];
+  const challenge = rounds[currentRound];
+
+  const passedChecks = checks.filter((c) => evaluatePasswordCheck(c.rule, password));
   const currentScore = passedChecks.reduce((sum, c) => sum + c.points, 0);
-  const maxScore = CHECKS.reduce((sum, c) => sum + c.points, 0);
-  const strengthPercent = Math.min(100, Math.round((currentScore / maxScore) * 100));
+  const maxScore = checks.reduce((sum, c) => sum + c.points, 0);
+  const strengthPercent = maxScore > 0 ? Math.min(100, Math.round((currentScore / maxScore) * 100)) : 0;
   const crackTime = estimateCrackTime(password);
 
   const getStrengthLabel = () => {
@@ -96,14 +115,59 @@ export default function PasswordGame() {
 
   const strength = getStrengthLabel();
 
-  const handleComplete = useCallback(() => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    const timeBonus = Math.floor(timeLeft * 2);
-    completeGame(totalScore, totalXP + timeBonus);
-  }, [completeGame, totalScore, totalXP, timeLeft]);
+  // Debounced polite strength announcement — per-keystroke would be
+  // unusably noisy for screen reader users, so only announce after a
+  // short pause in typing.
+  useEffect(() => {
+    if (strengthAnnounceRef.current) clearTimeout(strengthAnnounceRef.current);
+    if (password.length === 0) return;
+    strengthAnnounceRef.current = setTimeout(() => {
+      announce(`Kekuatan sandi: ${strength.label}, ${strengthPercent}%`, "polite");
+    }, 700);
+    return () => {
+      if (strengthAnnounceRef.current) clearTimeout(strengthAnnounceRef.current);
+    };
+  }, [password, strength.label, strengthPercent, announce]);
+
+  // Scores authoritatively server-side and persists the attempt (if logged
+  // in). Falls back to the same deterministic pure function client-side if
+  // the network/save fails, so the learner always gets a result.
+  const submitResult = useCallback(
+    async (finalRoundPasswords: string[]) => {
+      if (!scenario || hasSubmittedRef.current) return null;
+      hasSubmittedRef.current = true;
+
+      const payload = {
+        clientToken,
+        roundPasswords: finalRoundPasswords,
+        responseTimeMs: Date.now() - startTimeRef.current,
+      };
+
+      try {
+        const result = await submitPasswordMixAttempt(payload);
+        return result.score;
+      } catch {
+        setSaveError(true);
+        return scorePasswordMixAttempt(scenario.content, payload);
+      }
+    },
+    [scenario, clientToken]
+  );
+
+  const finalize = useCallback(
+    async (passwordsSoFar: string[]) => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      const roundCount = scenario?.content.rounds.length ?? passwordsSoFar.length;
+      const padded = Array.from({ length: roundCount }, (_, i) => passwordsSoFar[i] ?? "");
+      const breakdown = await submitResult(padded);
+      completeGame(breakdown?.totalPoints ?? totalScore, breakdown?.xp ?? 0);
+    },
+    [submitResult, scenario, completeGame, totalScore]
+  );
 
   // Timer
   useEffect(() => {
+    if (loadingScenario || scenarioError) return;
     timerRef.current = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) { clearInterval(timerRef.current!); return 0; }
@@ -111,41 +175,63 @@ export default function PasswordGame() {
       });
     }, 1000);
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [setTimeLeft]);
+  }, [setTimeLeft, loadingScenario, scenarioError]);
 
-  // Time up → submit what we have
+  // Time up → submit what we have (current round's in-progress password included)
   useEffect(() => {
-    if (timeLeft <= 0 && !submitted) {
-      handleComplete();
+    if (timeLeft <= 0 && !hasSubmittedRef.current && scenario) {
+      void finalize([...completedPasswords, password]);
     }
-  }, [timeLeft, submitted, handleComplete]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeLeft, scenario]);
 
   const handleSubmitRound = () => {
-    if (currentScore < challenge.minScore) return;
-    
-    const roundXP = Math.floor(currentScore * 1.5);
-    const newTotalScore = totalScore + currentScore;
-    const newTotalXP = totalXP + roundXP;
-    
-    setRoundScores([...roundScores, currentScore]);
-    setTotalScore(newTotalScore);
-    setTotalXP(newTotalXP);
+    if (!challenge || currentScore < challenge.minScore) return;
 
-    if (currentRound < CHALLENGES.length - 1) {
+    const newCompleted = [...completedPasswords, password];
+    setCompletedPasswords(newCompleted);
+    setTotalScore((prev) => prev + currentScore);
+
+    if (currentRound < rounds.length - 1) {
+      const nextRound = rounds[currentRound + 1];
       setCurrentRound(currentRound + 1);
       setPassword("");
-      setSubmitted(false);
       setShowTip(null);
+      if (nextRound) {
+        announce(`Round ${currentRound + 2} dari ${rounds.length}: mengamankan ${nextRound.account}`, "assertive");
+      }
     } else {
-      if (timerRef.current) clearInterval(timerRef.current);
-      const timeBonus = Math.floor(timeLeft * 2);
-      completeGame(newTotalScore, newTotalXP + timeBonus);
+      void finalize(newCompleted);
     }
   };
 
   const minutes = String(Math.floor(timeLeft / 60)).padStart(2, "0");
   const seconds = String(timeLeft % 60).padStart(2, "0");
   const timerColor = timeLeft > 45 ? "#4ade80" : timeLeft > 20 ? "#eab308" : "#ef4444";
+
+  if (loadingScenario) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-black/95 p-6 text-center gap-4">
+        <RefreshCw size={32} className="text-emerald-400 animate-spin" />
+        <p className="text-zinc-400 text-sm">Memuat skenario...</p>
+      </div>
+    );
+  }
+
+  if (scenarioError || !challenge) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-black/95 p-6 text-center gap-4">
+        <AlertTriangle size={32} className="text-red-400" />
+        <p className="text-red-300 text-sm">{scenarioError ?? "Skenario tidak tersedia."}</p>
+        <button
+          onClick={() => setRetryKey((k) => k + 1)}
+          className="px-5 py-2.5 rounded-full border border-zinc-700 text-zinc-300 hover:border-zinc-500 transition-colors text-sm"
+        >
+          Coba Lagi
+        </button>
+      </div>
+    );
+  }
 
   // Renders the realistic UI simulator for the left side
   const renderMockupUI = () => {
@@ -157,7 +243,7 @@ export default function PasswordGame() {
             <div className="pw-hardware__volume pw-hardware__volume--up"></div>
             <div className="pw-hardware__volume pw-hardware__volume--down"></div>
             <div className="pw-hardware__power"></div>
-            
+
             <div className="pw-mockup-phone">
               <div className="pw-hardware__notch">
                 <div className="pw-hardware__camera"></div>
@@ -174,7 +260,7 @@ export default function PasswordGame() {
               <div className="pw-mockup-ig__nav">
                 <ArrowLeft size={20} />
               </div>
-              
+
               {/* Header */}
               <div className="pw-mockup-ig__header">
                 <div className="pw-mockup-ig__logo">Instagram</div>
@@ -197,13 +283,13 @@ export default function PasswordGame() {
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-                
+
                 <label className="pw-mockup-ig__checkbox">
                   <input type="checkbox" checked={showPassword} onChange={() => setShowPassword(!showPassword)} />
                   <span>Simpan sandi</span>
                 </label>
 
-                <button 
+                <button
                   onClick={handleSubmitRound}
                   disabled={currentScore < challenge.minScore}
                   className={`pw-mockup-ig__btn ${password.length > 0 ? "pw-mockup-ig__btn--active" : ""} ${currentScore >= challenge.minScore ? "pw-mockup-ig__btn--ready" : ""}`}
@@ -217,7 +303,7 @@ export default function PasswordGame() {
                   </p>
                 )}
               </div>
-              
+
               <div className="pw-mockup-ig__footer">
                 <p>from</p>
                 <div className="pw-mockup-ig__meta-logo">Meta</div>
@@ -229,7 +315,7 @@ export default function PasswordGame() {
         </div>
       );
     }
-    
+
     // ── Google/Gmail Mockup Desktop Window (Round 2) ──
     if (currentRound === 1) {
       return (
@@ -279,7 +365,7 @@ export default function PasswordGame() {
                 </div>
 
                 <div className="pw-mockup-google__actions">
-                  <button 
+                  <button
                     onClick={handleSubmitRound}
                     disabled={currentScore < challenge.minScore}
                     className={`pw-mockup-google__btn ${currentScore >= challenge.minScore ? "pw-mockup-google__btn--ready" : ""}`}
@@ -287,7 +373,7 @@ export default function PasswordGame() {
                     Berikutnya
                   </button>
                 </div>
-                
+
                 {currentScore < challenge.minScore && password.length > 0 && (
                   <p className="pw-mockup__error pw-mockup__error--google">
                     <AlertTriangle size={14} /> Sandi tidak memenuhi kriteria minimal ({currentScore}/{challenge.minScore}).
@@ -324,13 +410,13 @@ export default function PasswordGame() {
                 <h1>m-BCA</h1>
                 <div className="pw-mockup-bca__status-light"></div>
               </div>
-              
+
               <div className="pw-mockup-bca__body">
                 <div className="pw-mockup-bca__card">
                   <div className="pw-mockup-bca__icon"><KeyRound size={28} /></div>
                   <h2>Kode Akses m-BCA</h2>
                   <p>Masukkan Kode Akses Anda (Kombinasi huruf dan angka)</p>
-                  
+
                   <div className="pw-mockup-bca__input-container">
                     <input
                       type={showPassword ? "text" : "password"}
@@ -352,7 +438,7 @@ export default function PasswordGame() {
                   )}
                 </div>
 
-                <button 
+                <button
                   onClick={handleSubmitRound}
                   disabled={currentScore < challenge.minScore}
                   className={`pw-mockup-bca__btn ${currentScore >= challenge.minScore ? "pw-mockup-bca__btn--ready" : ""}`}
@@ -371,6 +457,8 @@ export default function PasswordGame() {
 
   return (
     <div className="pw-root">
+      <div ref={politeRef} aria-live="polite" role="status" className="sr-only" />
+      <div ref={assertiveRef} aria-live="assertive" role="alert" className="sr-only" />
       {/* ── HUD ── */}
       <div className="pw-hud">
         <div className="pw-hud__left">
@@ -382,7 +470,7 @@ export default function PasswordGame() {
         </div>
         <div className="pw-hud__right">
           <div className="pw-hud__round">
-            Round {currentRound + 1}/{CHALLENGES.length}
+            Round {currentRound + 1}/{rounds.length}
           </div>
           <div className="pw-hud__timer" style={{ borderColor: `${timerColor}40`, background: `${timerColor}0a` }}>
             <Clock size={12} style={{ color: timerColor }} />
@@ -395,6 +483,14 @@ export default function PasswordGame() {
         </div>
       </div>
 
+      {saveError && (
+        <div className="gmail-mission" style={{ borderTop: "none", paddingTop: 0 }}>
+          <p className="gmail-mission__text" style={{ color: "#eab308" }}>
+            Hasil belum tersimpan ke akunmu (gangguan jaringan) — progres tetap berjalan secara lokal.
+          </p>
+        </div>
+      )}
+
       {/* ── Main ── */}
       <div className="pw-main">
         <div className="pw-layout">
@@ -405,7 +501,7 @@ export default function PasswordGame() {
               <span className="pw-simulator__icon">{challenge.icon}</span>
               <span>Skenario: Mengamankan <strong>{challenge.account}</strong></span>
             </div>
-            
+
             {/* The Simulator */}
             {renderMockupUI()}
 
@@ -423,7 +519,7 @@ export default function PasswordGame() {
                   <span className="pw-strength__percent" style={{ color: strength.color }}>{strengthPercent}%</span>
                 </div>
               </div>
-              
+
               {/* Crack Time */}
               {password.length > 0 && (
                 <div className="pw-crack">
@@ -447,8 +543,8 @@ export default function PasswordGame() {
             </div>
 
             <div className="pw-checklist">
-              {CHECKS.map((check) => {
-                const passed = check.test(password);
+              {checks.map((check) => {
+                const passed = evaluatePasswordCheck(check.rule, password);
                 return (
                   <button
                     key={check.id}
@@ -477,11 +573,11 @@ export default function PasswordGame() {
               <div className="pw-score-recap__row">
                 <span>Skor Round Saat Ini</span>
                 <span className="pw-score-recap__val" style={{ color: currentScore >= challenge.minScore ? '#4ade80' : '#ef4444' }}>
-                  {currentScore}/{challenge.minScore} 
+                  {currentScore}/{challenge.minScore}
                   <span className="pw-score-recap__max"> (Maks {maxScore})</span>
                 </span>
               </div>
-              {roundScores.length > 0 && (
+              {completedPasswords.length > 0 && (
                 <div className="pw-score-recap__row">
                   <span>Total Skor Akumulasi</span>
                   <span className="pw-score-recap__val pw-score-recap__val--accent">{totalScore}</span>
