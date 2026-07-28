@@ -1,9 +1,14 @@
 "use client";
 
 import { useGame } from "@/context/GameContext";
-import Image from "next/image";
-import { useState } from "react";
-import { Lock, Clock, Zap, ChevronRight, Shield, Mail, KeyRound, Fingerprint, Trophy, ArrowUpRight, CheckCircle2, User, Package } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Clock, Zap, ChevronRight, Shield, Mail, KeyRound, Fingerprint, Trophy, CheckCircle2, Package, Sparkles, ArrowRight, Users } from "lucide-react";
+import { getLatestRecommendation, type RecommendationView } from "@/lib/recommendations/actions";
+import { listMyCohortMemberships, type MyCohortMembership } from "@/lib/cohorts/actions";
+import AppHeader from "@/components/AppHeader";
+import AuroraBackground from "@/components/AuroraBackground";
+import { Reveal } from "@/components/motion/Reveal";
 
 interface Quest {
   id: "phishing" | "password" | "2fa" | "soceng";
@@ -16,6 +21,7 @@ interface Quest {
   time: string;
   available: boolean;
   tags: string[];
+  accent: string;
 }
 
 const QUESTS: Quest[] = [
@@ -30,6 +36,7 @@ const QUESTS: Quest[] = [
     time: "60 detik",
     available: true,
     tags: ["Email Security", "Social Engineering"],
+    accent: "#4ade80",
   },
   {
     id: "password",
@@ -42,6 +49,7 @@ const QUESTS: Quest[] = [
     time: "90 detik",
     available: true,
     tags: ["Password Security", "Best Practices"],
+    accent: "#a855f7",
   },
   {
     id: "2fa",
@@ -54,6 +62,7 @@ const QUESTS: Quest[] = [
     time: "45 detik",
     available: true,
     tags: ["2FA", "Account Security"],
+    accent: "#d946ef",
   },
   {
     id: "soceng",
@@ -66,54 +75,118 @@ const QUESTS: Quest[] = [
     time: "90 detik",
     available: true,
     tags: ["Scam", "Social Engineering"],
+    accent: "#7c3aed",
   },
 ];
 
 export default function MissionHub() {
   const { guestName, selectGame, completedQuests } = useGame();
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [recommendation, setRecommendation] = useState<RecommendationView | null>(null);
+  const [myCohorts, setMyCohorts] = useState<MyCohortMembership[]>([]);
 
   const completedCount = completedQuests ? completedQuests.length : 0;
+  const progressPct = Math.round((completedCount / QUESTS.length) * 100);
+
+  // Personalized recommendation is an account feature — for guests (no
+  // competency history yet), this silently returns null and the section
+  // just doesn't render, same pattern as the leaderboard's guest handling.
+  useEffect(() => {
+    let cancelled = false;
+    getLatestRecommendation().then((result) => {
+      if (!cancelled) setRecommendation(result);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Persistent "my cohorts" list — previously the only feedback after
+  // joining was an ephemeral confirmation on /join-cohort, lost on
+  // refresh/navigation. Guests get an empty list, same pattern as above.
+  useEffect(() => {
+    let cancelled = false;
+    listMyCohortMemberships().then((result) => {
+      if (!cancelled) setMyCohorts(result);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   return (
     <div className="hub-root">
+      <AuroraBackground variant="dual" />
+      <AppHeader homeHref="/hub" displayNameOverride={guestName || undefined} />
 
-      {/* ── Ambient Background ── */}
-      <div className="hub-bg">
-        <div className="hub-bg__glow hub-bg__glow--1" />
-        <div className="hub-bg__glow hub-bg__glow--2" />
-        <div className="hub-bg__line hub-bg__line--1" />
-      </div>
-
-      {/* ── Header ── */}
-      <header className="hub-header">
-        <Image src="/logo.png" alt="GenSiaga" width={120} height={36} priority className="hub-header__logo" />
-
-        <div className="hub-header__user">
-          <User size={14} color="#4ade80" strokeWidth={2.5} />
-          <span className="hub-header__user-label">{guestName}</span>
-          <div className="hub-header__user-avatar">
-            <ArrowUpRight size={14} strokeWidth={2.5} />
-          </div>
-        </div>
-      </header>
-
-      {/* ── Main Content ── */}
       <main className="hub-main">
-
         {/* ── Hero ── */}
-        <section className="hub-hero">
-          <div className="hub-hero__badge">
-            <Shield size={12} />
-            <span>Mission Hub</span>
-          </div>
-          <h1 className="hub-hero__title">
-            Pilih Quest-mu
-          </h1>
-          <p className="hub-hero__subtitle">
-            Setiap quest menguji kemampuan keamanan digital kamu. Selesaikan semua untuk menjadi ahli.
-          </p>
-        </section>
+        <Reveal>
+          <section className="hub-hero">
+            <span className="hub-hero__kicker">
+              <Shield size={12} />
+              Mission Hub
+            </span>
+            <h1 className="hub-hero__title">
+              Pilih <span className="text-gradient">Quest-mu</span>
+            </h1>
+            <p className="hub-hero__subtitle">
+              Setiap quest menguji kemampuan keamanan digital kamu. Selesaikan semua untuk menjadi ahli.
+            </p>
+            <Link href="/join-cohort" className="hub-hero__join-cohort">
+              Punya kode cohort dari dosen/guru? Gabung di sini
+              <ArrowRight size={14} />
+            </Link>
+          </section>
+        </Reveal>
+
+        {/* ── My Cohorts (persistent — was only an ephemeral join confirmation before) ── */}
+        {myCohorts.length > 0 && (
+          <Reveal delay={0.03}>
+            <section className="hub-cohorts">
+              <span className="hub-cohorts__label">
+                <Users size={12} />
+                Cohort Kamu
+              </span>
+              <div className="hub-cohorts__chips">
+                {myCohorts.map((c) => (
+                  <span key={c.cohortId} className="hub-cohorts__chip">
+                    {c.cohortName}
+                  </span>
+                ))}
+              </div>
+            </section>
+          </Reveal>
+        )}
+
+        {/* ── Recommendation (account feature — hidden for guests / no history yet) ── */}
+        {recommendation && recommendation.competencyGap !== "none" && (
+          <Reveal delay={0.05}>
+            <section className="hub-recommendation">
+              <div className="hub-recommendation__icon">
+                <Sparkles size={18} />
+              </div>
+              <div className="hub-recommendation__body">
+                <p className="hub-recommendation__label">
+                  Direkomendasikan untukmu
+                  {recommendation.explanationSource === "ai" && <span className="hub-recommendation__ai-tag">AI</span>}
+                </p>
+                <p className="hub-recommendation__text">{recommendation.explanation}</p>
+              </div>
+            </section>
+          </Reveal>
+        )}
+        {recommendation && recommendation.competencyGap === "none" && (
+          <Reveal delay={0.05}>
+            <section className="hub-recommendation hub-recommendation--mastery">
+              <div className="hub-recommendation__icon">
+                <Trophy size={18} />
+              </div>
+              <div className="hub-recommendation__body">
+                <p className="hub-recommendation__label">
+                  Pencapaian
+                  {recommendation.explanationSource === "ai" && <span className="hub-recommendation__ai-tag">AI</span>}
+                </p>
+                <p className="hub-recommendation__text">{recommendation.explanation}</p>
+              </div>
+            </section>
+          </Reveal>
+        )}
 
         {/* ── Quest Cards ── */}
         <section className="hub-quests">
@@ -123,43 +196,32 @@ export default function MissionHub() {
               <div
                 key={quest.id}
                 id={`quest-card-${quest.id}`}
-                className={`hub-card ${quest.available ? "hub-card--active" : "hub-card--locked"} ${hoveredId === quest.id ? "hub-card--hovered" : ""}`}
-                style={{ animationDelay: `${idx * 0.1}s` }}
-                onMouseEnter={() => setHoveredId(quest.id)}
-                onMouseLeave={() => setHoveredId(null)}
+                className={`hub-card ${quest.available ? "hub-card--active" : "hub-card--locked"} ${isCompleted ? "hub-card--completed" : ""}`}
+                style={{ "--card-accent": quest.accent, animationDelay: `${idx * 0.09}s` } as React.CSSProperties}
                 onClick={() => quest.available && !isCompleted && selectGame(quest.id)}
               >
-                {/* Locked Overlay */}
-                {!quest.available && (
-                  <div className="hub-card__overlay">
-                    <Lock size={20} />
-                    <span>Segera Hadir</span>
-                  </div>
+                {isCompleted && (
+                  <span className="hub-card__status">
+                    <CheckCircle2 size={13} /> Selesai
+                  </span>
                 )}
 
-                {/* Card Content */}
                 <div className="hub-card__content">
-                  {/* Icon + Index */}
                   <div className="hub-card__top">
-                    <div className="hub-card__icon">
-                      {quest.icon}
-                    </div>
+                    <div className="hub-card__icon">{quest.icon}</div>
                     <span className="hub-card__index">0{idx + 1}</span>
                   </div>
 
-                  {/* Tags */}
                   <div className="hub-card__tags">
                     {quest.tags.map((tag) => (
                       <span key={tag} className="hub-card__tag">{tag}</span>
                     ))}
                   </div>
 
-                  {/* Title & Description */}
                   <h2 className="hub-card__title">{quest.title}</h2>
                   <p className="hub-card__subtitle">{quest.subtitle}</p>
                   <p className="hub-card__desc">{quest.description}</p>
 
-                  {/* Footer */}
                   <div className="hub-card__footer">
                     <div className="hub-card__meta">
                       <div className="hub-card__meta-item">
@@ -177,7 +239,6 @@ export default function MissionHub() {
                     </div>
                   </div>
 
-                  {/* Play Button */}
                   {quest.available && (
                     <button
                       id={`play-${quest.id}`}
@@ -206,30 +267,28 @@ export default function MissionHub() {
           })}
         </section>
 
-        {/* ── Progress Bar ── */}
-        <section className="hub-progress">
-          <div className="hub-progress__inner">
-            <div className="hub-progress__icon">
-              <Trophy size={18} />
-            </div>
-            <div className="hub-progress__info">
-              <p className="hub-progress__label">Progress Kamu</p>
-              <p className="hub-progress__detail">
-                {completedCount}/{QUESTS.length} Quest Selesai — Selesaikan semua untuk unlock badge eksklusif
-              </p>
-            </div>
-            <div className="hub-progress__bar-wrapper">
-              <div className="hub-progress__bar">
-                <div
-                  className="hub-progress__bar-fill"
-                  style={{ width: `${(completedCount / QUESTS.length) * 100}%` }}
-                />
+        {/* ── Progress Panel ── */}
+        <Reveal delay={0.05}>
+          <section className="hub-progress">
+            <div className="hub-progress__inner">
+              <div className="hub-progress__icon">
+                <Trophy size={18} />
               </div>
-              <span className="hub-progress__bar-text">{Math.round((completedCount / QUESTS.length) * 100)}%</span>
+              <div className="hub-progress__info">
+                <p className="hub-progress__label">Progress Kamu</p>
+                <p className="hub-progress__detail">
+                  {completedCount}/{QUESTS.length} Quest Selesai — Selesaikan semua untuk unlock badge eksklusif
+                </p>
+              </div>
+              <div className="hub-progress__bar-wrapper">
+                <div className="hub-progress__bar">
+                  <div className="hub-progress__bar-fill" style={{ width: `${progressPct}%` }} />
+                </div>
+                <span className="hub-progress__bar-text">{progressPct}%</span>
+              </div>
             </div>
-          </div>
-        </section>
-
+          </section>
+        </Reveal>
       </main>
     </div>
   );

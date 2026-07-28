@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 import { signUp } from "./actions";
+import AuroraBackground from "@/components/AuroraBackground";
 
 export default async function RegisterPage({
   searchParams,
@@ -12,9 +13,7 @@ export default async function RegisterPage({
 
   return (
     <div className="auth-root">
-      <div className="auth-bg">
-        <div className="auth-bg__glow" />
-      </div>
+      <AuroraBackground variant="violet" />
 
       <div className="auth-card">
         <Image src="/logo.png" alt="GenSiaga" width={130} height={40} priority className="auth-logo" />
@@ -76,6 +75,19 @@ export default async function RegisterPage({
               placeholder="Minimal 8 karakter"
               className="auth-input"
             />
+          </div>
+          <div className="auth-field">
+            <span className="auth-label">Daftar sebagai</span>
+            <div className="auth-role-picker">
+              <label className="auth-role-option">
+                <input type="radio" name="role" value="student" defaultChecked />
+                <span>Pelajar</span>
+              </label>
+              <label className="auth-role-option">
+                <input type="radio" name="role" value="educator" />
+                <span>Pendidik</span>
+              </label>
+            </div>
           </div>
           <button type="submit" className="auth-submit">
             Daftar

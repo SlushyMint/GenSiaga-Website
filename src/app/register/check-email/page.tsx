@@ -1,13 +1,12 @@
 import Image from "next/image";
 import Link from "next/link";
 import { MailCheck } from "lucide-react";
+import AuroraBackground from "@/components/AuroraBackground";
 
 export default function CheckEmailPage() {
   return (
     <div className="auth-root">
-      <div className="auth-bg">
-        <div className="auth-bg__glow" />
-      </div>
+      <AuroraBackground variant="violet" />
 
       <div className="auth-card auth-card--center">
         <Image src="/logo.png" alt="GenSiaga" width={130} height={40} priority className="auth-logo" />
