@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useCallback } from "react";
+import { useRouter } from "next/navigation";
 
 export type View = "landing" | "hub" | "game" | "results";
 export type GameId = "phishing" | "password" | "2fa" | "soceng";
@@ -23,6 +24,7 @@ export interface GameState {
   timeLeft: number;
   gameCompleted: boolean;
   completedQuests: GameId[];
+  lastResultWin: boolean;
 }
 
 interface GameContextType extends GameState {
@@ -37,6 +39,7 @@ interface GameContextType extends GameState {
 const GameContext = createContext<GameContextType | null>(null);
 
 export function GameProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [state, setState] = useState<GameState>({
     view: "landing",
     guestName: "",
@@ -48,6 +51,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     timeLeft: 60,
     gameCompleted: false,
     completedQuests: [],
+    lastResultWin: true,
   });
 
   const startAsGuest = useCallback((name?: string) => {
@@ -58,7 +62,8 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       guestName: guestName,
       view: "hub",
     }));
-  }, []);
+    router.push("/hub");
+  }, [router]);
 
   const selectGame = useCallback((gameId: GameId) => {
     setState((prev) => ({
@@ -71,7 +76,8 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       gameCompleted: false,
       view: "game",
     }));
-  }, []);
+    router.push(`/play/${gameId}`);
+  }, [router]);
 
   const flagFound = useCallback((flagId: string, points: number) => {
     setState((prev) => {
@@ -97,10 +103,12 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
         xp: finalXP,
         gameCompleted: true,
         completedQuests: newCompleted,
+        lastResultWin: isWin,
         view: "results",
       };
     });
-  }, []);
+    router.push("/results");
+  }, [router]);
 
   const goToHub = useCallback(() => {
     setState((prev) => ({
@@ -113,7 +121,8 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       timeLeft: 60,
       gameCompleted: false,
     }));
-  }, []);
+    router.push("/hub");
+  }, [router]);
 
   const setTimeLeft = useCallback((t: number | ((prev: number) => number)) => {
     setState((prev) => ({
