@@ -7,11 +7,47 @@ export interface PhishingWarningSign {
   label: string;
   explanation: string;
   points: number;
+  // Which competency dimension recognizing this sign demonstrates. Defaults
+  // to threat_recognition when omitted, so v1 content (predates this field)
+  // scores identically. A scenario can mix both to genuinely test privacy
+  // awareness (e.g. "this email is asking me to reply with my OTP") rather
+  // than folding it into generic threat recognition.
+  competency?: "threat_recognition" | "privacy_awareness";
+}
+
+export interface PhishingNarrative {
+  senderName: string;
+  senderInitial: string;
+  subject: string;
+  dateLabel: string;
+  // Lines may embed inline decoy markers — [[d:decoyId]]text[[/]] — which
+  // render as clickable spans styled identically to real warning signs.
+  // See src/lib/scenarios/parseBodyLine.ts.
+  bodyIntroLines: string[];
+  afterGrammarText: string;
+  ctaText: string;
+  disclaimerText: string;
+  signatureLines: string[];
+}
+
+// An innocent-looking phrase rendered exactly like a real warning sign.
+// Clicking one costs points; its explanation teaches why it's actually
+// fine — decoys are what stop hover/cursor from giving the answers away.
+export interface PhishingDecoy {
+  id: string;
+  label: string;
+  explanation: string;
+  penalty: number;
 }
 
 export interface PhishingScenarioContent {
   timeLimitSeconds: number;
+  narrative: PhishingNarrative;
   warningSigns: PhishingWarningSign[];
+  // Optional so pre-0012 content keeps working: no decoys means no
+  // wrong-click surface (the pre-decoy behavior), and no hint support.
+  decoys?: PhishingDecoy[];
+  hintPenalty?: number;
   trapAction: {
     id: string;
     description: string;
@@ -46,6 +82,9 @@ export interface CompetencyDeltas {
 
 export interface ScoreBreakdown {
   rawPoints: number;
+  // Total deducted for decoy clicks + hints (already reflected in
+  // totalPoints/xp; surfaced separately so the UI can show the cost).
+  penaltyPoints: number;
   timeBonusPoints: number;
   totalPoints: number;
   xp: number;
@@ -137,9 +176,25 @@ export interface TwoFAChallenge {
   otpLength: number;
   timeLimitSeconds: number;
   points: number;
+  // "entry" (default, and the only kind in pre-0013 content) = the original
+  // memorize-and-type-it-back round, which tests reacting correctly under
+  // time pressure. "share_request" = someone messages you asking for the
+  // code that just arrived; the correct action is to refuse. That second
+  // kind is what actually teaches OTP safety rather than memorization, and
+  // it tests different competencies — see scoreTwoFAAttempt.
+  kind?: "entry" | "share_request";
+  // share_request only: who appears to be asking, and what they say.
+  requestSender?: string;
+  requestMessage?: string;
+  // share_request only: shown after the choice, explaining the rule.
+  requestExplanation?: string;
 }
 
 export interface TwoFAScenarioContent {
+  // Whole-session budget. Optional for pre-0013 content, which relied on
+  // the hardcoded per-game constant in GameContext — a coupling that broke
+  // as soon as a variant shipped a different number of rounds.
+  timeLimitSeconds?: number;
   challenges: TwoFAChallenge[];
 }
 
@@ -148,6 +203,10 @@ export interface TwoFARoundResult {
   matched: boolean;
   // Seconds remaining on the per-round OTP timer at the moment of match.
   remainingSeconds: number;
+  // share_request rounds only: whether the player handed the code over.
+  // `matched` is meaningless for those rounds (nothing is typed), so the
+  // scorer reads this instead based on the challenge's kind.
+  shared?: boolean;
 }
 
 export interface TwoFAAttemptSubmission {
@@ -164,7 +223,10 @@ export interface TwoFAScoreBreakdown {
   xp: number;
   maxPoints: number;
   percentage: number;
+  /** Rounds handled correctly (typed the code, or refused to share it). */
   matchedCount: number;
+  /** share_request rounds where the player wrongly handed the code over. */
+  sharedCount: number;
   reasons: string[];
   competencyDeltas: CompetencyDeltas;
 }

@@ -3,8 +3,9 @@
 import { useGame, type GameId } from "@/context/GameContext";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Trophy, Zap, Target, Award, ChevronRight, ArrowUpRight, Shield, Crown, Medal, LogIn, RotateCcw } from "lucide-react";
+import { Trophy, Zap, Target, Award, ChevronRight, ArrowUpRight, Shield, Crown, Medal, LogIn, RotateCcw, BookOpen } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getPhishingDebrief, type DebriefView } from "@/lib/ai/actions";
 import confetti from "canvas-confetti";
 import AppHeader from "@/components/AppHeader";
 import AuroraBackground from "@/components/AuroraBackground";
@@ -48,7 +49,8 @@ function useResultConfetti(fire: boolean) {
 }
 
 export default function ResultsPage() {
-  const { guestName, score, xp, currentGame, goToHub, lastResultWin } = useGame();
+  const { guestName, score, xp, currentGame, goToHub, lastResultWin, lastAttempt } = useGame();
+  const [debrief, setDebrief] = useState<DebriefView | null>(null);
   const [displayScore, setDisplayScore] = useState(0);
   const [displayXP, setDisplayXP] = useState(0);
   const [formState, setFormState] = useState({ institution: "", email: "", submitted: false, error: "" });
@@ -72,6 +74,21 @@ export default function ResultsPage() {
     }, interval);
     return () => clearInterval(t);
   }, [score, xp]);
+
+  // Post-game debrief for the flags that were missed. Optional extra: if
+  // there's nothing missed, no attempt recorded, or the request fails, the
+  // section simply doesn't render — same guest-friendly pattern as the
+  // Hub's recommendation panel.
+  useEffect(() => {
+    if (!lastAttempt || lastAttempt.missedIndicatorIds.length === 0) return;
+    let cancelled = false;
+    getPhishingDebrief(lastAttempt.scenarioId, lastAttempt.missedIndicatorIds)
+      .then((result) => {
+        if (!cancelled && result.items.length > 0) setDebrief(result);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [lastAttempt]);
 
   const [leaderboard, setLeaderboard] = useState<{rank: number, name: string, score: number}[]>([]);
   // null = not yet determined, true = saved to the real leaderboard, false = guest (not logged in)
@@ -216,6 +233,30 @@ export default function ResultsPage() {
             <div className="results-card__badge-tag">{lastResultWin ? "Eksklusif" : "Coba Lagi"}</div>
           </div>
         </section>
+
+        {/* ── Post-game debrief (only when something was missed) ── */}
+        {debrief && (
+          <section className="results-debrief">
+            <div className="results-debrief__header">
+              <BookOpen size={16} className="results-debrief__icon" />
+              <h2 className="results-debrief__title">Yang Terlewat</h2>
+              {debrief.source === "ai" && <span className="results-debrief__ai-tag">AI</span>}
+            </div>
+
+            {/* AI wording when available; the deterministic explanations are
+                always listed underneath so nothing depends on the model. */}
+            {debrief.prose && <p className="results-debrief__prose">{debrief.prose}</p>}
+
+            <ul className="results-debrief__list">
+              {debrief.items.map((item, i) => (
+                <li key={i} className="results-debrief__item">
+                  <span className="results-debrief__item-label">{item.label}</span>
+                  <span className="results-debrief__item-text">{item.explanation}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {/* ── Leaderboard ── */}
         <section className="results-leaderboard">

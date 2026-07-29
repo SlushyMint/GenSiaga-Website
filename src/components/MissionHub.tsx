@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { Clock, Zap, ChevronRight, Shield, Mail, KeyRound, Fingerprint, Trophy, CheckCircle2, Package, Sparkles, ArrowRight, Users } from "lucide-react";
 import { getLatestRecommendation, type RecommendationView } from "@/lib/recommendations/actions";
 import { listMyCohortMemberships, type MyCohortMembership } from "@/lib/cohorts/actions";
+import { listAvailableDifficulties } from "@/lib/scenarios/actions";
+import type { DifficultyTier } from "@/lib/scenarios/resolve";
 import AppHeader from "@/components/AppHeader";
 import AuroraBackground from "@/components/AuroraBackground";
 import { Reveal } from "@/components/motion/Reveal";
@@ -16,13 +18,25 @@ interface Quest {
   title: string;
   subtitle: string;
   description: string;
-  difficulty: string;
   xp: number;
   time: string;
   available: boolean;
   tags: string[];
   accent: string;
 }
+
+const GAME_KEY_BY_ID: Record<Quest["id"], string> = {
+  phishing: "phishing-net",
+  password: "password-mix",
+  "2fa": "2fa-quest",
+  soceng: "soceng-chat",
+};
+
+const TIER_LABELS: Record<DifficultyTier, string> = {
+  beginner: "Pemula",
+  intermediate: "Menengah",
+  advanced: "Lanjutan",
+};
 
 const QUESTS: Quest[] = [
   {
@@ -31,7 +45,6 @@ const QUESTS: Quest[] = [
     title: "Phishing Net",
     subtitle: "Email Scam Detector",
     description: "Identifikasi tanda-tanda email penipuan sebelum kamu jadi korban. Temukan semua red flags yang tersembunyi!",
-    difficulty: "Pemula",
     xp: 250,
     time: "60 detik",
     available: true,
@@ -44,7 +57,6 @@ const QUESTS: Quest[] = [
     title: "Password Mix",
     subtitle: "Password Strength Crafter",
     description: "Racik kata sandi yang kuat dan tahan serangan brute-force. Pelajari formula password yang aman!",
-    difficulty: "Menengah",
     xp: 350,
     time: "90 detik",
     available: true,
@@ -57,7 +69,6 @@ const QUESTS: Quest[] = [
     title: "2FA Quest",
     subtitle: "OTP Race Against Time",
     description: "Amankan akunmu dengan Two-Factor Authentication sebelum waktu habis.",
-    difficulty: "Menengah",
     xp: 400,
     time: "45 detik",
     available: true,
@@ -70,7 +81,6 @@ const QUESTS: Quest[] = [
     title: "SocEng Chat",
     subtitle: "Scam Simulator",
     description: "Identifikasi manipulasi psikologis via chat. Jangan terkecoh penipu bermodus pengiriman paket!",
-    difficulty: "Menengah",
     xp: 350,
     time: "90 detik",
     available: true,
@@ -83,9 +93,21 @@ export default function MissionHub() {
   const { guestName, selectGame, completedQuests } = useGame();
   const [recommendation, setRecommendation] = useState<RecommendationView | null>(null);
   const [myCohorts, setMyCohorts] = useState<MyCohortMembership[]>([]);
+  const [availableDifficulties, setAvailableDifficulties] = useState<Record<string, DifficultyTier[]>>({});
+  // Only holds a quest's tier once the learner has manually picked one —
+  // until then the selector falls back to the engine's recommended tier
+  // (computed below), so this never needs syncing via an effect.
+  const [tierOverride, setTierOverride] = useState<Partial<Record<Quest["id"], DifficultyTier>>>({});
 
   const completedCount = completedQuests ? completedQuests.length : 0;
   const progressPct = Math.round((completedCount / QUESTS.length) * 100);
+
+  function tierFor(questId: Quest["id"]): DifficultyTier {
+    if (tierOverride[questId]) return tierOverride[questId]!;
+    const tiers = availableDifficulties[GAME_KEY_BY_ID[questId]] ?? [];
+    const recommended = recommendation?.recommendedDifficulty as DifficultyTier | undefined;
+    return recommended && tiers.includes(recommended) ? recommended : "beginner";
+  }
 
   // Personalized recommendation is an account feature — for guests (no
   // competency history yet), this silently returns null and the section
@@ -105,6 +127,16 @@ export default function MissionHub() {
     let cancelled = false;
     listMyCohortMemberships().then((result) => {
       if (!cancelled) setMyCohorts(result);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Which difficulty tiers actually have published content per game — the
+  // tier selector below only ever offers a tier that's really there.
+  useEffect(() => {
+    let cancelled = false;
+    listAvailableDifficulties().then((result) => {
+      if (!cancelled) setAvailableDifficulties(result);
     });
     return () => { cancelled = true; };
   }, []);
@@ -164,6 +196,11 @@ export default function MissionHub() {
               <div className="hub-recommendation__body">
                 <p className="hub-recommendation__label">
                   Direkomendasikan untukmu
+                  {recommendation.recommendedDifficulty && (
+                    <span className="hub-recommendation__tier-tag">
+                      Level: {TIER_LABELS[recommendation.recommendedDifficulty as DifficultyTier] ?? recommendation.recommendedDifficulty}
+                    </span>
+                  )}
                   {recommendation.explanationSource === "ai" && <span className="hub-recommendation__ai-tag">AI</span>}
                 </p>
                 <p className="hub-recommendation__text">{recommendation.explanation}</p>
@@ -198,7 +235,7 @@ export default function MissionHub() {
                 id={`quest-card-${quest.id}`}
                 className={`hub-card ${quest.available ? "hub-card--active" : "hub-card--locked"} ${isCompleted ? "hub-card--completed" : ""}`}
                 style={{ "--card-accent": quest.accent, animationDelay: `${idx * 0.09}s` } as React.CSSProperties}
-                onClick={() => quest.available && !isCompleted && selectGame(quest.id)}
+                onClick={() => quest.available && !isCompleted && selectGame(quest.id, tierFor(quest.id))}
               >
                 {isCompleted && (
                   <span className="hub-card__status">
@@ -222,11 +259,26 @@ export default function MissionHub() {
                   <p className="hub-card__subtitle">{quest.subtitle}</p>
                   <p className="hub-card__desc">{quest.description}</p>
 
+                  {(availableDifficulties[GAME_KEY_BY_ID[quest.id]]?.length ?? 0) > 1 && (
+                    <div className="hub-card__tiers" onClick={(e) => e.stopPropagation()}>
+                      {availableDifficulties[GAME_KEY_BY_ID[quest.id]].map((tier) => (
+                        <button
+                          key={tier}
+                          type="button"
+                          className={`hub-card__tier-btn ${tierFor(quest.id) === tier ? "hub-card__tier-btn--active" : ""}`}
+                          onClick={() => setTierOverride((prev) => ({ ...prev, [quest.id]: tier }))}
+                        >
+                          {TIER_LABELS[tier]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="hub-card__footer">
                     <div className="hub-card__meta">
                       <div className="hub-card__meta-item">
                         <Zap size={12} />
-                        <span>{quest.difficulty}</span>
+                        <span>{TIER_LABELS[tierFor(quest.id)]}</span>
                       </div>
                       <div className="hub-card__meta-item">
                         <Clock size={12} />
@@ -245,7 +297,7 @@ export default function MissionHub() {
                       className={`hub-card__play ${isCompleted ? "hub-card__play--completed" : ""}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (!isCompleted) selectGame(quest.id);
+                        if (!isCompleted) selectGame(quest.id, tierFor(quest.id));
                       }}
                     >
                       {isCompleted ? (

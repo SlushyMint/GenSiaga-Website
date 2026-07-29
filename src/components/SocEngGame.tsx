@@ -4,13 +4,17 @@ import { useGame } from "@/context/GameContext";
 import { useEffect, useRef, useState, useCallback } from "react";
 import Image from "next/image";
 import { ArrowLeft, Clock, Zap, CheckCircle2, XCircle, ChevronRight, Package, User, MoreVertical, Phone, Video, RefreshCw, AlertTriangle } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 import { submitSocEngAttempt } from "@/lib/attempts/actions";
 import { scoreSocEngAttempt } from "@/lib/scoring/socEng";
 import type { SocEngChoice, SocEngScenarioContent } from "@/lib/scoring/types";
+import { loadScenarioForGame } from "@/lib/scenarios/load";
+import type { DifficultyTier } from "@/lib/scenarios/resolve";
 import { useAnnouncer } from "@/lib/a11y/useAnnouncer";
+import { useSfx } from "@/lib/audio/useSfx";
+import MuteToggle from "./MuteToggle";
+import DangerVignette from "./DangerVignette";
 
-const SCENARIO_SLUG = "soceng-chat";
+const GAME_KEY = "soceng-chat";
 
 interface ChatMessage {
   id: string;
@@ -19,10 +23,10 @@ interface ChatMessage {
   isApk?: boolean;
 }
 
-export default function SocEngGame() {
+export default function SocEngGame({ difficulty }: { difficulty: DifficultyTier }) {
   const { guestName, completeGame, goToHub, timeLeft, setTimeLeft } = useGame();
 
-  const [scenario, setScenario] = useState<{ version: number; content: SocEngScenarioContent } | null>(null);
+  const [scenario, setScenario] = useState<{ id: string; version: number; content: SocEngScenarioContent } | null>(null);
   const [loadingScenario, setLoadingScenario] = useState(true);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -36,31 +40,23 @@ export default function SocEngGame() {
     async function loadScenario() {
       setLoadingScenario(true);
       setScenarioError(null);
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("scenarios")
-        .select("version, content")
-        .eq("slug", SCENARIO_SLUG)
-        .eq("status", "published")
-        .order("version", { ascending: false })
-        .limit(1)
-        .single();
+      const loaded = await loadScenarioForGame<SocEngScenarioContent>(GAME_KEY, difficulty);
 
       if (cancelled) return;
 
-      if (error || !data) {
+      if (!loaded) {
         setScenarioError("Gagal memuat skenario. Coba lagi.");
         setLoadingScenario(false);
         return;
       }
 
-      setScenario({ version: data.version, content: data.content as SocEngScenarioContent });
+      setScenario({ id: loaded.id, version: loaded.version, content: loaded.content });
       setLoadingScenario(false);
     }
 
     loadScenario();
     return () => { cancelled = true; };
-  }, [retryKey]);
+  }, [retryKey, difficulty]);
 
   const nodesById = new Map((scenario?.content.nodes ?? []).map((n) => [n.id, n]));
 
@@ -77,6 +73,7 @@ export default function SocEngGame() {
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
   const timeWarningsFiredRef = useRef<Set<number>>(new Set());
   const { politeRef, assertiveRef, announce } = useAnnouncer();
+  const { play, muted, toggleMuted } = useSfx();
 
   useEffect(() => {
     if (scenario) setCurrentNodeId(scenario.content.startNode);
@@ -97,7 +94,7 @@ export default function SocEngGame() {
       if (!scenario || hasSubmittedRef.current) return null;
       hasSubmittedRef.current = true;
 
-      const payload = { clientToken, choiceSequence, remainingSeconds };
+      const payload = { clientToken, scenarioId: scenario.id, choiceSequence, remainingSeconds };
 
       try {
         const result = await submitSocEngAttempt(payload);
@@ -135,6 +132,7 @@ export default function SocEngGame() {
   useEffect(() => {
     if (timeLeft <= 0 && !gameResult && scenario) {
       setGameResult("lose");
+      play("lose");
       void submitResult(choiceSequenceRef.current, 0).then(setResultBreakdown);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -146,10 +144,11 @@ export default function SocEngGame() {
     for (const t of [30, 15]) {
       if (timeLeft === t && !timeWarningsFiredRef.current.has(t)) {
         timeWarningsFiredRef.current.add(t);
+        play("tick");
         announce(`Waktu tersisa ${t} detik!`, "assertive");
       }
     }
-  }, [timeLeft, announce]);
+  }, [timeLeft, announce, play]);
 
   // Move focus to the result heading — announces the outcome and puts a
   // screen reader user right before the "Lihat Hasil"/"Kembali" button.
@@ -207,12 +206,12 @@ export default function SocEngGame() {
     ]);
 
     if (option.action === "lose") {
-      setTimeout(() => setGameResult("lose"), 1000);
+      setTimeout(() => { setGameResult("lose"); play("lose"); }, 1000);
       // Persist the loss in the background too (not just timeouts) so every
       // playthrough — win or lose — contributes to the competency history.
       void submitResult(choiceSequenceRef.current, timeLeft).then(setResultBreakdown);
     } else if (option.action === "win") {
-      setTimeout(() => setGameResult("win"), 1000);
+      setTimeout(() => { setGameResult("win"); play("win"); }, 1000);
     } else {
       setTimeout(() => setCurrentNodeId(option.nextNode), 500);
     }
@@ -221,6 +220,8 @@ export default function SocEngGame() {
   const minutes = String(Math.floor(timeLeft / 60)).padStart(2, "0");
   const seconds = String(timeLeft % 60).padStart(2, "0");
   const timerColor = timeLeft > 30 ? "#4ade80" : timeLeft > 15 ? "#eab308" : "#ef4444";
+  // Same threshold in all four games so "danger" reads consistently.
+  const isCritical = timeLeft <= 10 && timeLeft > 0;
 
   if (loadingScenario) {
     return (
@@ -252,6 +253,7 @@ export default function SocEngGame() {
     <div className="tfa-root">
       <div ref={politeRef} aria-live="polite" role="status" className="sr-only" />
       <div ref={assertiveRef} aria-live="assertive" role="alert" className="sr-only" />
+      <DangerVignette active={isCritical} />
       {/* ── HUD (Reused) ── */}
       <div className="tfa-hud">
         <div className="tfa-hud__left">
@@ -262,10 +264,14 @@ export default function SocEngGame() {
           <Image src="/logo.png" alt="GenSiaga" width={72} height={22} className="tfa-hud__logo" />
         </div>
         <div className="tfa-hud__right">
-          <div className="tfa-hud__timer" style={{ borderColor: `${timerColor}40`, background: `${timerColor}0a` }}>
+          <div
+            className={`tfa-hud__timer ${isCritical ? "game-hud__timer--critical" : ""}`}
+            style={{ borderColor: `${timerColor}40`, background: `${timerColor}0a` }}
+          >
             <Clock size={12} style={{ color: timerColor }} />
             <span style={{ color: timerColor }}>{minutes}:{seconds}</span>
           </div>
+          <MuteToggle muted={muted} onToggle={toggleMuted} className="game-hud__mute" />
         </div>
       </div>
 

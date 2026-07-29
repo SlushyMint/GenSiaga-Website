@@ -2,8 +2,21 @@ import { describe, expect, it } from "vitest";
 import { scorePhishingNetAttempt } from "./phishingNet";
 import type { PhishingScenarioContent } from "./types";
 
+const narrative: PhishingScenarioContent["narrative"] = {
+  senderName: "Test Sender",
+  senderInitial: "T",
+  subject: "Test Subject",
+  dateLabel: "1 Jan 2025",
+  bodyIntroLines: ["intro"],
+  afterGrammarText: "after",
+  ctaText: "CTA",
+  disclaimerText: "disclaimer",
+  signatureLines: ["line"],
+};
+
 const content: PhishingScenarioContent = {
   timeLimitSeconds: 60,
+  narrative,
   warningSigns: [
     { id: "domain", label: "fake domain", explanation: "...", points: 150 },
     { id: "urgency", label: "urgency", explanation: "...", points: 120 },
@@ -13,6 +26,14 @@ const content: PhishingScenarioContent = {
   ],
   trapAction: { id: "fake_cta_click", description: "clicked the fake CTA", failsScenario: true },
   inbox: [],
+};
+
+const privacyTaggedContent: PhishingScenarioContent = {
+  ...content,
+  warningSigns: [
+    ...content.warningSigns,
+    { id: "data_request", label: "reply with your OTP", explanation: "...", points: 130, competency: "privacy_awareness" },
+  ],
 };
 
 describe("scorePhishingNetAttempt", () => {
@@ -61,7 +82,9 @@ describe("scorePhishingNetAttempt", () => {
 
     expect(result.timeBonusPoints).toBe(0);
     expect(result.rawPoints).toBe(370); // 150 + 120 + 100
-    expect(result.xp).toBe(Math.floor(370 * 1.5));
+    // The 1 hint used now costs the default penalty (25) before XP.
+    expect(result.penaltyPoints).toBe(25);
+    expect(result.xp).toBe(Math.floor((370 - 25) * 1.5));
     expect(result.competencyDeltas.decisionAccuracy).toBe(100);
   });
 
@@ -103,5 +126,124 @@ describe("scorePhishingNetAttempt", () => {
     const second = scorePhishingNetAttempt(content, submission);
 
     expect(first).toEqual(second);
+  });
+
+  it("deducts a clicked decoy's penalty from points and xp, floored at zero", () => {
+    const withDecoys: PhishingScenarioContent = {
+      ...content,
+      decoys: [
+        { id: "footer", label: "alamat kantor", explanation: "...", penalty: 50 },
+        { id: "logo", label: "logo resmi", explanation: "...", penalty: 40 },
+      ],
+    };
+
+    const result = scorePhishingNetAttempt(withDecoys, {
+      selectedIndicatorIds: ["domain", "footer"], // one real (150), one decoy (-50)
+      trapTriggered: false,
+      responseTimeMs: 60_000,
+      hintsUsed: 0,
+    });
+
+    expect(result.penaltyPoints).toBe(50);
+    expect(result.totalPoints).toBe(100); // 150 - 50, no time bonus
+    expect(result.xp).toBe(Math.floor(100 * 1.5));
+    expect(result.incorrectIndicatorIds).toEqual(["footer"]);
+  });
+
+  it("never lets penalties push the score negative", () => {
+    const withDecoys: PhishingScenarioContent = {
+      ...content,
+      decoys: [{ id: "footer", label: "alamat kantor", explanation: "...", penalty: 500 }],
+    };
+
+    const result = scorePhishingNetAttempt(withDecoys, {
+      selectedIndicatorIds: ["grammar", "footer"], // 80 earned, 500 penalty
+      trapTriggered: false,
+      responseTimeMs: 60_000,
+      hintsUsed: 0,
+    });
+
+    expect(result.totalPoints).toBe(0);
+    expect(result.xp).toBe(0);
+  });
+
+  it("charges for hints using the scenario's hintPenalty (or the default)", () => {
+    const withHintCost: PhishingScenarioContent = { ...content, hintPenalty: 30 };
+
+    const result = scorePhishingNetAttempt(withHintCost, {
+      selectedIndicatorIds: ["domain"],
+      trapTriggered: false,
+      responseTimeMs: 60_000,
+      hintsUsed: 2,
+    });
+
+    expect(result.penaltyPoints).toBe(60);
+    expect(result.totalPoints).toBe(90); // 150 - 60
+  });
+
+  it("makes threatRecognition precision-aware: clicking everything scores badly, not 100%", () => {
+    const withDecoys: PhishingScenarioContent = {
+      ...content,
+      decoys: [
+        { id: "d1", label: "d1", explanation: "...", penalty: 40 },
+        { id: "d2", label: "d2", explanation: "...", penalty: 40 },
+        { id: "d3", label: "d3", explanation: "...", penalty: 40 },
+        { id: "d4", label: "d4", explanation: "...", penalty: 40 },
+      ],
+    };
+
+    const clickEverything = scorePhishingNetAttempt(withDecoys, {
+      selectedIndicatorIds: ["domain", "urgency", "link", "greeting", "grammar", "d1", "d2", "d3", "d4"],
+      trapTriggered: false,
+      responseTimeMs: 30_000,
+      hintsUsed: 0,
+    });
+    // 5 found - 4 wrong = 1 of 5 -> 20%, instead of the old recall-only 100%.
+    expect(clickEverything.competencyDeltas.threatRecognition).toBe(20);
+
+    const clean = scorePhishingNetAttempt(withDecoys, {
+      selectedIndicatorIds: ["domain", "urgency", "link", "greeting", "grammar"],
+      trapTriggered: false,
+      responseTimeMs: 30_000,
+      hintsUsed: 0,
+    });
+    expect(clean.competencyDeltas.threatRecognition).toBe(100);
+  });
+
+  it("leaves privacyAwareness null when no sign in the scenario is privacy-tagged (v1 content)", () => {
+    const result = scorePhishingNetAttempt(content, {
+      selectedIndicatorIds: ["domain", "urgency", "link", "greeting", "grammar"],
+      trapTriggered: false,
+      responseTimeMs: 0,
+      hintsUsed: 0,
+    });
+
+    expect(result.competencyDeltas.privacyAwareness).toBeNull();
+    expect(result.competencyDeltas.threatRecognition).toBe(100);
+  });
+
+  it("derives privacyAwareness only from privacy-tagged signs, independent of threat_recognition", () => {
+    const result = scorePhishingNetAttempt(privacyTaggedContent, {
+      selectedIndicatorIds: ["domain", "urgency", "link", "greeting", "grammar"], // all 5 threat signs, 0 privacy signs
+      trapTriggered: false,
+      responseTimeMs: 0,
+      hintsUsed: 0,
+    });
+
+    expect(result.competencyDeltas.threatRecognition).toBe(100); // 5/5 threat signs
+    expect(result.competencyDeltas.privacyAwareness).toBe(0); // 0/1 privacy signs
+  });
+
+  it("credits privacyAwareness when the privacy-tagged sign is found", () => {
+    const result = scorePhishingNetAttempt(privacyTaggedContent, {
+      selectedIndicatorIds: ["domain", "data_request"],
+      trapTriggered: false,
+      responseTimeMs: 0,
+      hintsUsed: 0,
+    });
+
+    expect(result.competencyDeltas.privacyAwareness).toBe(100); // 1/1 privacy signs
+    expect(result.competencyDeltas.threatRecognition).toBe(20); // 1/5 threat signs
+    expect(result.rawPoints).toBe(150 + 130);
   });
 });

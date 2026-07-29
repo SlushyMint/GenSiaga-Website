@@ -1,10 +1,11 @@
 import type { CompetencySnapshotValues } from "@/lib/scoring/types";
+import type { DifficultyTier } from "@/lib/scenarios/resolve";
 
 export interface RecommendationResult {
   competencyGap: string;
   evidence: Record<string, unknown>;
   explanation: string;
-  recommendedDifficulty: "beginner" | "intermediate" | "advanced";
+  recommendedDifficulty: DifficultyTier;
   confidence: number;
   recommendedScenarioSlug: string | null;
 }

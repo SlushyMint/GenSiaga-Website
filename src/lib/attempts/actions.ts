@@ -40,18 +40,25 @@ export interface SubmitAttemptResult<TScore> {
   competency: CompetencySnapshotValues | null;
 }
 
-async function fetchPublishedScenario(supabase: SupabaseServerClient, slug: string) {
+/**
+ * Fetches the scenario the client claims it played, by id — not by a fixed
+ * slug — since a game can now have several interchangeable variants/tiers
+ * (see src/lib/scenarios/resolve.ts). Content still never comes from the
+ * client: this re-fetches from the DB and asserts both `status='published'`
+ * and that the row actually belongs to the expected game, so a tampered
+ * client can at most name a different published variant of the SAME game —
+ * never inject content, reach a draft, or cross into another game.
+ */
+async function fetchPublishedScenarioById(supabase: SupabaseServerClient, id: string, expectedGameKey: string) {
   const { data, error } = await supabase
     .from("scenarios")
-    .select("id, version, content")
-    .eq("slug", slug)
+    .select("id, version, content, game_key")
+    .eq("id", id)
     .eq("status", "published")
-    .order("version", { ascending: false })
-    .limit(1)
     .single();
 
-  if (error || !data) {
-    throw new Error(`Scenario "${slug}" is not available.`);
+  if (error || !data || data.game_key !== expectedGameKey) {
+    throw new Error("Scenario is not available.");
   }
   return data;
 }
@@ -185,7 +192,7 @@ export async function submitPhishingNetAttempt(
   const parsed = submitPhishingNetAttemptSchema.parse(input);
   const supabase = await createClient();
 
-  const scenario = await fetchPublishedScenario(supabase, "phishing-net");
+  const scenario = await fetchPublishedScenarioById(supabase, parsed.scenarioId, "phishing-net");
   const content = scenario.content as PhishingScenarioContent;
   const score = scorePhishingNetAttempt(content, parsed);
 
@@ -242,7 +249,7 @@ export async function submitPasswordMixAttempt(
   const parsed = submitPasswordMixAttemptSchema.parse(input);
   const supabase = await createClient();
 
-  const scenario = await fetchPublishedScenario(supabase, "password-mix");
+  const scenario = await fetchPublishedScenarioById(supabase, parsed.scenarioId, "password-mix");
   const content = scenario.content as PasswordMixScenarioContent;
   const score = scorePasswordMixAttempt(content, parsed);
 
@@ -300,7 +307,7 @@ export async function submitTwoFAAttempt(
   const parsed = submitTwoFAAttemptSchema.parse(input);
   const supabase = await createClient();
 
-  const scenario = await fetchPublishedScenario(supabase, "2fa-quest");
+  const scenario = await fetchPublishedScenarioById(supabase, parsed.scenarioId, "2fa-quest");
   const content = scenario.content as TwoFAScenarioContent;
   const score = scoreTwoFAAttempt(content, parsed);
 
@@ -356,7 +363,7 @@ export async function submitSocEngAttempt(
   const parsed = submitSocEngAttemptSchema.parse(input);
   const supabase = await createClient();
 
-  const scenario = await fetchPublishedScenario(supabase, "soceng-chat");
+  const scenario = await fetchPublishedScenarioById(supabase, parsed.scenarioId, "soceng-chat");
   const content = scenario.content as SocEngScenarioContent;
   const score = scoreSocEngAttempt(content, parsed);
 

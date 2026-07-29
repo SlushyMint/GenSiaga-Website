@@ -3,22 +3,36 @@
 import { useGame } from "@/context/GameContext";
 import { useEffect, useRef, useState, useCallback } from "react";
 import Image from "next/image";
-import FeedbackPopup from "./FeedbackPopup";
-import { createClient } from "@/lib/supabase/client";
+import FeedbackPopup, { FEEDBACK_CARD_TOTAL_MS } from "./FeedbackPopup";
+import DangerVignette from "./DangerVignette";
 import { submitPhishingNetAttempt } from "@/lib/attempts/actions";
-import { scorePhishingNetAttempt } from "@/lib/scoring/phishingNet";
+import { scorePhishingNetAttempt, DEFAULT_HINT_PENALTY } from "@/lib/scoring/phishingNet";
 import type { PhishingScenarioContent, PhishingWarningSign } from "@/lib/scoring/types";
+import { loadScenarioForGame } from "@/lib/scenarios/load";
+import type { DifficultyTier } from "@/lib/scenarios/resolve";
+import { parseBodyLine } from "@/lib/scenarios/parseBodyLine";
 import { useAnnouncer } from "@/lib/a11y/useAnnouncer";
+import { useSfx } from "@/lib/audio/useSfx";
+import MuteToggle from "./MuteToggle";
 import {
   ArrowLeft, Star, Trash2, Archive, Clock, AlertTriangle,
   MoreVertical, Paperclip, Reply, Forward, Search,
   Inbox, Send, FileText, Tag, ChevronDown, RefreshCw, Settings,
-  Menu, Pencil, CheckCircle2, Zap, Skull
+  Menu, Pencil, CheckCircle2, Zap, Skull, Lightbulb
 } from "lucide-react";
 
-const SCENARIO_SLUG = "phishing-net";
+const GAME_KEY = "phishing-net";
+
+// Positionally embedded in the reader body's fixed layout below — every
+// scenario variant must include exactly these 5. Any other tagged sign
+// (e.g. a privacy_awareness one) renders generically, see `extraSigns`.
+const CORE_FLAG_IDS = ["domain", "greeting", "urgency", "grammar", "link"];
 
 interface Popup { flag: PhishingWarningSign; isCorrect: boolean; }
+
+interface Floater { key: number; x: number; y: number; text: string; kind: "gain" | "loss"; }
+
+type RoundEnd = "win" | "hacked" | "timeout";
 
 /* ─── Sidebar inbox dressing (cosmetic only — not scored, stays local) ─── */
 const EMAILS = [
@@ -86,10 +100,23 @@ const FLAG_LABELS: Record<string, string> = {
   link: "Link shortener",
   greeting: "Sapaan generik",
   grammar: "Tata bahasa",
+  data_request: "Permintaan data sensitif",
 };
 
-export default function PhishingGame() {
-  const { guestName, score, xp, foundFlags, flagFound, completeGame, goToHub, timeLeft, setTimeLeft } = useGame();
+const EMPTY_NARRATIVE = {
+  senderName: "",
+  senderInitial: "?",
+  subject: "",
+  dateLabel: "",
+  bodyIntroLines: [] as string[],
+  afterGrammarText: "",
+  ctaText: "",
+  disclaimerText: "",
+  signatureLines: [] as string[],
+};
+
+export default function PhishingGame({ difficulty }: { difficulty: DifficultyTier }) {
+  const { guestName, score, xp, foundFlags, flagFound, deductPoints, setLastAttempt, completeGame, goToHub, timeLeft, setTimeLeft } = useGame();
   const [popup, setPopup] = useState<Popup | null>(null);
   const [gameOver, setGameOver] = useState(false);
   const [selectedEmail, setSelectedEmail] = useState("phishing");
@@ -97,16 +124,33 @@ export default function PhishingGame() {
   const [showMobileList, setShowMobileList] = useState(false);
   const [failReason, setFailReason] = useState<"hacked" | "timeout" | null>(null);
   const [failBreakdown, setFailBreakdown] = useState<Awaited<ReturnType<typeof submitResult>>>(null);
+  // ── Decoys / hints / confidence ──
+  const [wrongClicks, setWrongClicks] = useState<string[]>([]);
+  const wrongClicksRef = useRef<string[]>([]);
+  const [hintsUsed, setHintsUsed] = useState(0);
+  const hintsUsedRef = useRef(0);
+  const [wrongShake, setWrongShake] = useState(false);
+  const [floaters, setFloaters] = useState<Floater[]>([]);
+  const floaterKeyRef = useRef(0);
+  // Which end the round reached; non-null renders the confidence prompt.
+  const [confidencePrompt, setConfidencePrompt] = useState<RoundEnd | null>(null);
+  // Response time frozen at the moment the round actually ended, so time
+  // spent reading the last card / answering the confidence prompt doesn't
+  // eat the time bonus.
+  const responseTimeMsRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const failHeadingRef = useRef<HTMLHeadingElement>(null);
   const timeWarningsFiredRef = useRef<Set<number>>(new Set());
   const { politeRef, assertiveRef, announce } = useAnnouncer();
+  const { play, muted, toggleMuted } = useSfx();
 
   // ── Scenario content: fetched from the versioned `scenarios` table
   // instead of hardcoded, so this scenario can be edited/versioned without
-  // a code change. Guests can read it too (public RLS read policy).
-  const [scenario, setScenario] = useState<{ version: number; content: PhishingScenarioContent } | null>(null);
+  // a code change. Guests can read it too (public RLS read policy). A game
+  // can now have several interchangeable variants/tiers — see
+  // lib/scenarios/resolve.ts.
+  const [scenario, setScenario] = useState<{ id: string; version: number; content: PhishingScenarioContent } | null>(null);
   const [loadingScenario, setLoadingScenario] = useState(true);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -122,36 +166,32 @@ export default function PhishingGame() {
     async function loadScenario() {
       setLoadingScenario(true);
       setScenarioError(null);
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("scenarios")
-        .select("version, content")
-        .eq("slug", SCENARIO_SLUG)
-        .eq("status", "published")
-        .order("version", { ascending: false })
-        .limit(1)
-        .single();
+      const loaded = await loadScenarioForGame<PhishingScenarioContent>(GAME_KEY, difficulty);
 
       if (cancelled) return;
 
-      if (error || !data) {
+      if (!loaded) {
         setScenarioError("Gagal memuat skenario. Coba lagi.");
         setLoadingScenario(false);
         return;
       }
 
-      setScenario({ version: data.version, content: data.content as PhishingScenarioContent });
+      setScenario({ id: loaded.id, version: loaded.version, content: loaded.content });
       startTimeRef.current = Date.now();
       setLoadingScenario(false);
     }
 
     loadScenario();
     return () => { cancelled = true; };
-  }, [retryKey]);
+  }, [retryKey, difficulty]);
 
   const warningSigns = scenario?.content.warningSigns ?? [];
+  const narrative = scenario?.content.narrative ?? EMPTY_NARRATIVE;
   const getSign = (id: string): PhishingWarningSign =>
     warningSigns.find((w) => w.id === id) ?? { id, label: id, explanation: "", points: 0 };
+  // Any sign beyond the 5 core, positionally-embedded ones (e.g. a
+  // privacy_awareness ask) renders generically after the CTA.
+  const extraSigns = warningSigns.filter((w) => !CORE_FLAG_IDS.includes(w.id));
 
   const totalCorrectFlags = warningSigns.length;
   const foundCorrect = foundFlags.filter((id) => warningSigns.some((w) => w.id === id));
@@ -162,16 +202,18 @@ export default function PhishingGame() {
   // the network/save fails, so the learner always gets a result — the core
   // loop degrades gracefully instead of dead-ending.
   const submitResult = useCallback(
-    async (trapTriggered: boolean, finalSelected: string[]) => {
+    async (trapTriggered: boolean, finalSelected: string[], confidenceLevel: number | null) => {
       if (!scenario || hasSubmittedRef.current) return null;
       hasSubmittedRef.current = true;
 
       const payload = {
         clientToken,
+        scenarioId: scenario.id,
         selectedIndicatorIds: finalSelected,
         trapTriggered,
-        responseTimeMs: Date.now() - startTimeRef.current,
-        hintsUsed: 0,
+        responseTimeMs: responseTimeMsRef.current ?? Date.now() - startTimeRef.current,
+        hintsUsed: hintsUsedRef.current,
+        ...(confidenceLevel !== null ? { confidenceLevel } : {}),
       };
 
       try {
@@ -185,19 +227,51 @@ export default function PhishingGame() {
     [scenario, clientToken]
   );
 
-  const handleComplete = useCallback(async () => {
+  // Every end path (win / trap / timeout) funnels here: freeze the clock and
+  // the response time, then ask for confidence BEFORE submitting — attempts
+  // are immutable rows (no UPDATE policy), so the rating can't be attached
+  // after the fact.
+  const openConfidencePrompt = useCallback((end: RoundEnd) => {
     if (timerRef.current) clearInterval(timerRef.current);
-    const breakdown = await submitResult(false, foundFlags);
-    completeGame(breakdown?.totalPoints ?? score, breakdown?.xp ?? xp);
-  }, [submitResult, foundFlags, completeGame, score, xp]);
+    responseTimeMsRef.current ??= Date.now() - startTimeRef.current;
+    setConfidencePrompt(end);
+  }, []);
+
+  const handleConfidenceAnswer = useCallback(
+    async (level: number | null) => {
+      const end = confidencePrompt;
+      setConfidencePrompt(null);
+      if (!end) return;
+
+      const selected = [...foundFlags, ...wrongClicksRef.current];
+      const breakdown = await submitResult(end === "hacked", selected, level);
+
+      // Hand the results screen just enough to fetch a debrief; the
+      // explanation text itself is re-read server-side from the scenario.
+      if (scenario && breakdown) {
+        setLastAttempt({ scenarioId: scenario.id, missedIndicatorIds: breakdown.missedIndicatorIds });
+      }
+
+      if (end === "win") {
+        completeGame(breakdown?.totalPoints ?? score, breakdown?.xp ?? xp);
+      } else {
+        setFailBreakdown(breakdown);
+        setFailReason(end);
+      }
+    },
+    [confidencePrompt, foundFlags, submitResult, completeGame, score, xp, scenario, setLastAttempt]
+  );
 
   useEffect(() => {
     if (totalCorrectFlags > 0 && foundCorrect.length === totalCorrectFlags && !gameOver) {
       setGameOver(true);
-      // Wait for the last popup to finish (4s display + 0.3s close animation) before completing
-      setTimeout(() => handleComplete(), 4800);
+      play("win");
+      responseTimeMsRef.current = Date.now() - startTimeRef.current;
+      // Let the final explanation card play out before asking for
+      // confidence — the learner should get to read the last one.
+      setTimeout(() => openConfidencePrompt("win"), FEEDBACK_CARD_TOTAL_MS + 200);
     }
-  }, [foundCorrect.length, totalCorrectFlags, gameOver, handleComplete]);
+  }, [foundCorrect.length, totalCorrectFlags, gameOver, openConfidencePrompt, play]);
 
   useEffect(() => {
     if (loadingScenario || scenarioError) return;
@@ -214,12 +288,12 @@ export default function PhishingGame() {
   }, [setTimeLeft, loadingScenario, scenarioError]);
 
   useEffect(() => {
-    if (timeLeft === 0 && foundCorrect.length < totalCorrectFlags && !failReason && scenario) {
-      setFailReason("timeout");
-      void submitResult(false, foundFlags).then(setFailBreakdown);
+    if (timeLeft === 0 && foundCorrect.length < totalCorrectFlags && !failReason && !confidencePrompt && !hasSubmittedRef.current && scenario) {
+      play("lose");
+      openConfidencePrompt("timeout");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeLeft, foundCorrect.length, totalCorrectFlags, failReason, scenario]);
+  }, [timeLeft, foundCorrect.length, totalCorrectFlags, failReason, confidencePrompt, scenario]);
 
   // One-shot assertive timer warnings at the same thresholds the HUD color
   // already uses — edge-triggered via a ref so they never repeat per-second.
@@ -227,10 +301,11 @@ export default function PhishingGame() {
     for (const t of [30, 10]) {
       if (timeLeft === t && !timeWarningsFiredRef.current.has(t)) {
         timeWarningsFiredRef.current.add(t);
+        play("tick");
         announce(`Waktu tersisa ${t} detik!`, "assertive");
       }
     }
-  }, [timeLeft, announce]);
+  }, [timeLeft, announce, play]);
 
   // Escape closes the mobile sidebar and returns focus to the toggle button.
   useEffect(() => {
@@ -252,23 +327,98 @@ export default function PhishingGame() {
     if (failReason) failHeadingRef.current?.focus();
   }, [failReason]);
 
-  const handleFlagClick = (flag: PhishingWarningSign) => {
-    if (foundFlags.includes(flag.id)) return;
+  // Renders one piece of scenario copy, turning any [[d:id]]...[[/]] marker
+  // into a clickable decoy styled exactly like a real flag. Used for the
+  // body, the disclaimer and the signature so decoys are spread across the
+  // whole email — the more surface, the less hovering tells you.
+  const renderCopy = (line: string, keyPrefix: string) =>
+    parseBodyLine(line).map((seg, j) =>
+      seg.kind === "text" ? (
+        <span key={`${keyPrefix}-${j}`}>{seg.text}</span>
+      ) : (
+        <button
+          key={`${keyPrefix}-${j}`}
+          id={`decoy-${seg.decoyId}`}
+          onClick={(e) => handleDecoyClick(seg.decoyId, e)}
+          className={`gmail-reader__flag-btn gmail-reader__flag-inline ${wrongClicks.includes(seg.decoyId) ? "gmail-reader__flag-btn--wrong" : ""}`}
+        >
+          {seg.text}
+        </button>
+      )
+    );
+
+  const spawnFloater = (e: React.MouseEvent, text: string, kind: Floater["kind"]) => {
+    const key = ++floaterKeyRef.current;
+    setFloaters((prev) => [...prev, { key, x: e.clientX, y: e.clientY, text, kind }]);
+    setTimeout(() => setFloaters((prev) => prev.filter((f) => f.key !== key)), 1100);
+  };
+
+  const handleFlagClick = (flag: PhishingWarningSign, e: React.MouseEvent) => {
+    if (foundFlags.includes(flag.id) || confidencePrompt) return;
+    play("correct");
     flagFound(flag.id, flag.points);
+    spawnFloater(e, `+${flag.points}`, "gain");
     setPopup({ flag, isCorrect: true });
   };
 
+  // Wrong click: a decoy looked suspicious but is actually normal. Costs
+  // points, shakes the reader, and the red card explains why it's fine —
+  // a mistake still teaches instead of only punishing.
+  const handleDecoyClick = (decoyId: string, e: React.MouseEvent) => {
+    const decoy = scenario?.content.decoys?.find((d) => d.id === decoyId);
+    if (!decoy || wrongClicksRef.current.includes(decoy.id) || confidencePrompt) return;
+    wrongClicksRef.current = [...wrongClicksRef.current, decoy.id];
+    setWrongClicks(wrongClicksRef.current);
+    play("wrong");
+    deductPoints(decoy.penalty);
+    spawnFloater(e, `-${decoy.penalty}`, "loss");
+    setWrongShake(true);
+    setPopup({
+      flag: { id: decoy.id, label: decoy.label, explanation: decoy.explanation, points: 0 },
+      isCorrect: false,
+    });
+  };
+
+  // A hint scrolls to one still-unfound flag and glows it briefly — real
+  // help, paid for with points (the scorer charges per hintsUsed).
+  const hintPenalty = scenario?.content.hintPenalty ?? DEFAULT_HINT_PENALTY;
+  const handleHint = () => {
+    if (confidencePrompt || gameOver || failReason) return;
+    const unfound = warningSigns.find((w) => !foundFlags.includes(w.id));
+    if (!unfound) return;
+    hintsUsedRef.current += 1;
+    setHintsUsed(hintsUsedRef.current);
+    deductPoints(hintPenalty);
+    play("tick");
+    announce(`Petunjuk: perhatikan bagian ${FLAG_LABELS[unfound.id] ?? unfound.id}`, "polite");
+    const el = document.getElementById(`flag-${unfound.id}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("hint-glow");
+      setTimeout(() => el.classList.remove("hint-glow"), 2600);
+    }
+  };
+
   const handleTrapClick = () => {
-    if (foundFlags.includes("link")) return;
-    setFailReason("hacked"); // TRAP TRIGGERED! Show the fail state immediately...
-    void submitResult(true, foundFlags).then(setFailBreakdown); // ...and persist it in the background.
+    if (foundFlags.includes("link") || confidencePrompt) return;
+    play("wrong");
+    openConfidencePrompt("hacked");
   };
 
   const closePopup = () => setPopup(null);
 
+  // Clear the shake once it has played so the next wrong click re-triggers it.
+  useEffect(() => {
+    if (!wrongShake) return;
+    const t = setTimeout(() => setWrongShake(false), 500);
+    return () => clearTimeout(t);
+  }, [wrongShake]);
+
   const minutes = String(Math.floor(timeLeft / 60)).padStart(2, "0");
   const seconds = String(timeLeft % 60).padStart(2, "0");
   const timerColor = timeLeft > 30 ? "#4ade80" : timeLeft > 10 ? "#eab308" : "#ef4444";
+  // Same threshold in all four games so "danger" reads consistently.
+  const isCritical = timeLeft <= 10 && timeLeft > 0;
 
   if (loadingScenario) {
     return (
@@ -361,7 +511,10 @@ export default function PhishingGame() {
           </div>
 
           {/* Timer */}
-          <div className="gmail-hud__timer" style={{ borderColor: `${timerColor}40`, background: `${timerColor}0a` }}>
+          <div
+            className={`gmail-hud__timer ${isCritical ? "game-hud__timer--critical" : ""}`}
+            style={{ borderColor: `${timerColor}40`, background: `${timerColor}0a` }}
+          >
             <Clock size={12} style={{ color: timerColor }} />
             <span className="gmail-hud__timer-text" style={{ color: timerColor }}>
               {minutes}:{seconds}
@@ -373,6 +526,8 @@ export default function PhishingGame() {
             <Zap size={11} className="gmail-hud__score-icon" />
             <span>{score}</span>
           </div>
+
+          <MuteToggle muted={muted} onToggle={toggleMuted} className="game-hud__mute" />
         </div>
       </div>
 
@@ -393,6 +548,17 @@ export default function PhishingGame() {
               </div>
             );
           })}
+          <button
+            type="button"
+            className="gmail-mission__hint-btn"
+            onClick={handleHint}
+            disabled={foundCorrect.length >= totalCorrectFlags}
+            title={`Tunjukkan satu red flag (-${hintPenalty} poin)`}
+          >
+            <Lightbulb size={11} />
+            <span>Petunjuk (-{hintPenalty})</span>
+            {hintsUsed > 0 && <span className="gmail-mission__hint-count">×{hintsUsed}</span>}
+          </button>
         </div>
       </div>
 
@@ -525,7 +691,7 @@ export default function PhishingGame() {
               </div>
 
               {/* ── Email Reader ── */}
-              <div className={`gmail-reader ${showMobileList ? "gmail-reader--hidden-mobile" : ""}`}>
+              <div className={`gmail-reader ${showMobileList ? "gmail-reader--hidden-mobile" : ""} ${wrongShake ? "game-shake" : ""}`}>
 
                 {/* Mobile back button */}
                 <button className="gmail-reader__mobile-back" onClick={() => setShowMobileList(true)}>
@@ -537,7 +703,7 @@ export default function PhishingGame() {
                     {/* Subject */}
                     <div className="gmail-reader__subject-row">
                       <h2 className="gmail-reader__subject">
-                        [PENTING] Akun BCA Anda Memerlukan Verifikasi Segera
+                        {narrative.subject}
                       </h2>
                       <div className="gmail-reader__subject-actions">
                         <button className="gmail-reader__action-btn"><Archive size={18} /></button>
@@ -549,14 +715,14 @@ export default function PhishingGame() {
                     {/* Sender info */}
                     <div className="gmail-reader__sender">
                       <div className="gmail-reader__sender-avatar" style={{ background: "#ea4335" }}>
-                        B
+                        {narrative.senderInitial}
                       </div>
                       <div className="gmail-reader__sender-info">
                         <div className="gmail-reader__sender-row">
-                          <span className="gmail-reader__sender-name">Tim Keamanan BCA</span>
+                          <span className="gmail-reader__sender-name">{narrative.senderName}</span>
                           <button
                             id="flag-domain"
-                            onClick={() => handleFlagClick(getSign("domain"))}
+                            onClick={(e) => handleFlagClick(getSign("domain"), e)}
                             className={`gmail-reader__flag-btn gmail-reader__flag-email ${foundFlags.includes("domain") ? "gmail-reader__flag-btn--found" : ""}`}
                           >
                             &lt;{getSign("domain").label}&gt;
@@ -566,7 +732,7 @@ export default function PhishingGame() {
                           kepada saya <ChevronDown size={12} />
                         </div>
                       </div>
-                      <div className="gmail-reader__date">13 Apr 2025, 09:42</div>
+                      <div className="gmail-reader__date">{narrative.dateLabel}</div>
                     </div>
 
                     {/* Email Body */}
@@ -574,27 +740,26 @@ export default function PhishingGame() {
                       <p>
                         <button
                           id="flag-greeting"
-                          onClick={() => handleFlagClick(getSign("greeting"))}
+                          onClick={(e) => handleFlagClick(getSign("greeting"), e)}
                           className={`gmail-reader__flag-btn gmail-reader__flag-inline ${foundFlags.includes("greeting") ? "gmail-reader__flag-btn--found" : ""}`}
                         >
                           {getSign("greeting").label}
                         </button>,
                       </p>
 
-                      <p>
-                        Kami dari Tim Keamanan Bank Central Asia (BCA) ingin menginformasikan bahwa sistem kami telah mendeteksi <strong>aktivitas login yang tidak biasa</strong> pada akun Anda dari perangkat yang tidak dikenal.
-                      </p>
-
-                      <p>
-                        Untuk melindungi keamanan akun Anda, kami perlu melakukan verifikasi identitas pemilik akun.
-                      </p>
+                      {/* Body lines may embed [[d:id]]...[[/]] decoy markers —
+                          innocent phrases rendered *identically* to real flags,
+                          so hover/cursor no longer give the answers away. */}
+                      {narrative.bodyIntroLines.map((line, i) => (
+                        <p key={i}>{renderCopy(line, `body-${i}`)}</p>
+                      ))}
 
                       {/* Urgency warning box */}
                       <div className="gmail-reader__warning-box">
                         <AlertTriangle size={16} className="gmail-reader__warning-icon" />
                         <button
                           id="flag-urgency"
-                          onClick={() => handleFlagClick(getSign("urgency"))}
+                          onClick={(e) => handleFlagClick(getSign("urgency"), e)}
                           className={`gmail-reader__flag-btn gmail-reader__flag-urgency ${foundFlags.includes("urgency") ? "gmail-reader__flag-btn--found" : ""}`}
                         >
                           {getSign("urgency").label}
@@ -604,12 +769,12 @@ export default function PhishingGame() {
                       <p>
                         <button
                           id="flag-grammar"
-                          onClick={() => handleFlagClick(getSign("grammar"))}
+                          onClick={(e) => handleFlagClick(getSign("grammar"), e)}
                           className={`gmail-reader__flag-btn gmail-reader__flag-inline ${foundFlags.includes("grammar") ? "gmail-reader__flag-btn--found" : ""}`}
                         >
                           {getSign("grammar").label}
                         </button>{" "}
-                        untuk menghindari pemblokiran akun BCA Mobile dan m-BCA Anda.
+                        {narrative.afterGrammarText}
                       </p>
 
                       {/* Fake CTA button */}
@@ -618,12 +783,12 @@ export default function PhishingGame() {
                           onClick={handleTrapClick}
                           className={`gmail-reader__cta-btn ${foundFlags.includes("link") ? "bg-green-500/10 text-green-500 border-green-500/30 cursor-not-allowed" : "bg-blue-600 hover:bg-blue-700 text-white shadow-md"} px-5 py-2.5 rounded-md font-medium transition-all`}
                         >
-                          {foundFlags.includes("link") ? "✓ Link Phishing Terditeksi" : "Verifikasi Identitas Sekarang"}
+                          {foundFlags.includes("link") ? "✓ Link Phishing Terditeksi" : narrative.ctaText}
                         </button>
 
                         <button
                           id="flag-link"
-                          onClick={() => handleFlagClick(getSign("link"))}
+                          onClick={(e) => handleFlagClick(getSign("link"), e)}
                           className={`text-sm bg-transparent border-none p-0 cursor-pointer transition-colors ${foundFlags.includes("link") ? "text-green-400 line-through decoration-green-400/50" : "text-blue-500 hover:text-blue-400 hover:underline"}`}
                           title="Klik untuk menandai indikasi phishing ini"
                         >
@@ -631,17 +796,37 @@ export default function PhishingGame() {
                         </button>
                       </div>
 
+                      {/* Any sign beyond the 5 core ones (e.g. a privacy_awareness
+                          data request) renders here generically. */}
+                      {extraSigns.map((sign) => (
+                        <div key={sign.id} className="gmail-reader__warning-box">
+                          <AlertTriangle size={16} className="gmail-reader__warning-icon" />
+                          <button
+                            id={`flag-${sign.id}`}
+                            onClick={(e) => handleFlagClick(sign, e)}
+                            className={`gmail-reader__flag-btn gmail-reader__flag-urgency ${foundFlags.includes(sign.id) ? "gmail-reader__flag-btn--found" : ""}`}
+                          >
+                            {sign.label}
+                          </button>
+                        </div>
+                      ))}
+
                       <p className="gmail-reader__disclaimer">
-                        Jika Anda tidak melakukan verifikasi dalam waktu yang ditentukan, akun Anda akan ditangguhkan secara otomatis demi keamanan.
+                        {renderCopy(narrative.disclaimerText, "disclaimer")}
                       </p>
 
                       {/* Signature */}
                       <div className="gmail-reader__signature">
                         <p>Hormat kami,</p>
-                        <p><strong>Tim Keamanan BCA</strong></p>
-                        <p className="gmail-reader__signature-detail">PT Bank Central Asia Tbk · Menara BCA, Grand Indonesia</p>
-                        <p className="gmail-reader__signature-detail">Jl. M.H. Thamrin No.1, Jakarta 10310</p>
-                        <p className="gmail-reader__signature-small">© 2025 Bank Central Asia. All rights reserved.</p>
+                        <p><strong>{narrative.senderName}</strong></p>
+                        {narrative.signatureLines.slice(0, -1).map((line, i) => (
+                          <p key={i} className="gmail-reader__signature-detail">{renderCopy(line, `sig-${i}`)}</p>
+                        ))}
+                        {narrative.signatureLines.length > 0 && (
+                          <p className="gmail-reader__signature-small">
+                            {renderCopy(narrative.signatureLines[narrative.signatureLines.length - 1], "sig-last")}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -671,8 +856,55 @@ export default function PhishingGame() {
         </div>
       </div>
 
-      {/* Popup overlay */}
-      {popup && <FeedbackPopup flag={popup.flag} isCorrect={popup.isCorrect} onClose={closePopup} />}
+      <DangerVignette active={isCritical} />
+
+      {/* Floating +/- point feedback anchored to the click position. */}
+      {floaters.map((f) => (
+        <span
+          key={f.key}
+          className={`point-floater ${f.kind === "gain" ? "point-floater--gain" : "point-floater--loss"}`}
+          style={{ left: f.x, top: f.y }}
+          aria-hidden="true"
+        >
+          {f.text}
+        </span>
+      ))}
+
+      {/* Non-blocking explanation card — keyed so finding a second flag
+          replays the entrance animation instead of silently swapping text. */}
+      {popup && (
+        <FeedbackPopup key={popup.flag.id} flag={popup.flag} isCorrect={popup.isCorrect} onClose={closePopup} />
+      )}
+
+      {/* Confidence prompt — the one overlay allowed to block, because the
+          round is already over. Collected BEFORE submit: attempt rows are
+          immutable, so the rating can't be attached afterwards. */}
+      {confidencePrompt && (
+        <div className="confidence-overlay">
+          <div className="confidence-card" role="dialog" aria-modal="true" aria-labelledby="confidence-title">
+            <h3 id="confidence-title" className="confidence-card__title">
+              Seberapa yakin kamu dengan jawabanmu?
+            </h3>
+            <p className="confidence-card__subtitle">
+              Jawabanmu membantu mengukur kesadaranmu — bukan bagian dari skor.
+            </p>
+            <div className="confidence-card__scale">
+              {[1, 2, 3, 4, 5].map((level) => (
+                <button key={level} type="button" className="confidence-card__level" onClick={() => void handleConfidenceAnswer(level)}>
+                  {level}
+                </button>
+              ))}
+            </div>
+            <div className="confidence-card__labels">
+              <span>Tidak yakin</span>
+              <span>Sangat yakin</span>
+            </div>
+            <button type="button" className="confidence-card__skip" onClick={() => void handleConfidenceAnswer(null)}>
+              Lewati
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

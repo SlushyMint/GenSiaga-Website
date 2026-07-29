@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import type { DifficultyTier } from "@/lib/scenarios/resolve";
 
 export type View = "landing" | "hub" | "game" | "results";
 export type GameId = "phishing" | "password" | "2fa" | "soceng";
@@ -12,6 +13,14 @@ const GAME_TIMERS: Record<GameId, number> = {
   "2fa": 45,
   soceng: 90,
 };
+
+/** What the results screen needs to request a post-game debrief. Kept
+ *  minimal on purpose — the explanation text itself is re-read server-side
+ *  from the scenario row, never carried through the client. */
+export interface LastAttemptSummary {
+  scenarioId: string;
+  missedIndicatorIds: string[];
+}
 
 export interface GameState {
   view: View;
@@ -25,12 +34,15 @@ export interface GameState {
   gameCompleted: boolean;
   completedQuests: GameId[];
   lastResultWin: boolean;
+  lastAttempt: LastAttemptSummary | null;
 }
 
 interface GameContextType extends GameState {
   startAsGuest: (name?: string) => void;
-  selectGame: (gameId: GameId) => void;
+  selectGame: (gameId: GameId, difficulty?: DifficultyTier) => void;
   flagFound: (flagId: string, points: number) => void;
+  deductPoints: (points: number) => void;
+  setLastAttempt: (summary: LastAttemptSummary) => void;
   completeGame: (finalScore: number, finalXP: number, isWin?: boolean) => void;
   goToHub: () => void;
   setTimeLeft: (t: number | ((prev: number) => number)) => void;
@@ -52,6 +64,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     gameCompleted: false,
     completedQuests: [],
     lastResultWin: true,
+    lastAttempt: null,
   });
 
   const startAsGuest = useCallback((name?: string) => {
@@ -65,7 +78,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     router.push("/hub");
   }, [router]);
 
-  const selectGame = useCallback((gameId: GameId) => {
+  const selectGame = useCallback((gameId: GameId, difficulty: DifficultyTier = "beginner") => {
     setState((prev) => ({
       ...prev,
       currentGame: gameId,
@@ -74,9 +87,10 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
       foundFlags: [],
       timeLeft: GAME_TIMERS[gameId],
       gameCompleted: false,
+      lastAttempt: null,
       view: "game",
     }));
-    router.push(`/play/${gameId}`);
+    router.push(`/play/${gameId}?level=${difficulty}`);
   }, [router]);
 
   const flagFound = useCallback((flagId: string, points: number) => {
@@ -89,6 +103,20 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
         xp: prev.xp + Math.floor(points * 1.5),
       };
     });
+  }, []);
+
+  // Penalty for a wrong click / hint — the HUD score mirrors the server's
+  // floor-at-zero rule so the display never goes negative.
+  const deductPoints = useCallback((points: number) => {
+    setState((prev) => ({
+      ...prev,
+      score: Math.max(0, prev.score - points),
+      xp: Math.max(0, prev.xp - Math.floor(points * 1.5)),
+    }));
+  }, []);
+
+  const setLastAttempt = useCallback((summary: LastAttemptSummary) => {
+    setState((prev) => ({ ...prev, lastAttempt: summary }));
   }, []);
 
   const completeGame = useCallback((finalScore: number, finalXP: number, isWin: boolean = true) => {
@@ -132,7 +160,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <GameContext.Provider value={{ ...state, startAsGuest, selectGame, flagFound, completeGame, goToHub, setTimeLeft }}>
+    <GameContext.Provider value={{ ...state, startAsGuest, selectGame, flagFound, deductPoints, setLastAttempt, completeGame, goToHub, setTimeLeft }}>
       {children}
     </GameContext.Provider>
   );

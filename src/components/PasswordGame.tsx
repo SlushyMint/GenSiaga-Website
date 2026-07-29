@@ -3,18 +3,22 @@
 import { useGame } from "@/context/GameContext";
 import { useEffect, useRef, useState, useCallback } from "react";
 import Image from "next/image";
-import { createClient } from "@/lib/supabase/client";
 import { submitPasswordMixAttempt } from "@/lib/attempts/actions";
 import { scorePasswordMixAttempt, evaluatePasswordCheck } from "@/lib/scoring/passwordMix";
 import type { PasswordMixScenarioContent } from "@/lib/scoring/types";
+import { loadScenarioForGame } from "@/lib/scenarios/load";
+import type { DifficultyTier } from "@/lib/scenarios/resolve";
 import { useAnnouncer } from "@/lib/a11y/useAnnouncer";
+import { useSfx } from "@/lib/audio/useSfx";
+import MuteToggle from "./MuteToggle";
+import DangerVignette from "./DangerVignette";
 import {
   ArrowLeft, Clock, Zap, Shield, ShieldCheck, ShieldAlert, ShieldX,
   Eye, EyeOff, RefreshCw, CheckCircle2, XCircle, AlertTriangle,
   Lock, Info, KeyRound
 } from "lucide-react";
 
-const SCENARIO_SLUG = "password-mix";
+const GAME_KEY = "password-mix";
 
 /* ─── Crack Time Estimator (cosmetic only — not scored, stays local) ─── */
 function estimateCrackTime(pw: string): { time: string; level: number } {
@@ -37,7 +41,7 @@ function estimateCrackTime(pw: string): { time: string; level: number } {
   return { time: "Jutaan tahun 🔒", level: 5 };
 }
 
-export default function PasswordGame() {
+export default function PasswordGame({ difficulty }: { difficulty: DifficultyTier }) {
   const { completeGame, goToHub, timeLeft, setTimeLeft } = useGame();
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -48,10 +52,12 @@ export default function PasswordGame() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const strengthAnnounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { politeRef, assertiveRef, announce } = useAnnouncer();
+  const { play, muted, toggleMuted } = useSfx();
 
   // ── Scenario content: fetched from the versioned `scenarios` table
-  // instead of hardcoded CHECKS/CHALLENGES arrays.
-  const [scenario, setScenario] = useState<{ version: number; content: PasswordMixScenarioContent } | null>(null);
+  // instead of hardcoded CHECKS/CHALLENGES arrays. A game can now have
+  // several interchangeable variants/tiers — see lib/scenarios/resolve.ts.
+  const [scenario, setScenario] = useState<{ id: string; version: number; content: PasswordMixScenarioContent } | null>(null);
   const [loadingScenario, setLoadingScenario] = useState(true);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -67,32 +73,24 @@ export default function PasswordGame() {
     async function loadScenario() {
       setLoadingScenario(true);
       setScenarioError(null);
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("scenarios")
-        .select("version, content")
-        .eq("slug", SCENARIO_SLUG)
-        .eq("status", "published")
-        .order("version", { ascending: false })
-        .limit(1)
-        .single();
+      const loaded = await loadScenarioForGame<PasswordMixScenarioContent>(GAME_KEY, difficulty);
 
       if (cancelled) return;
 
-      if (error || !data) {
+      if (!loaded) {
         setScenarioError("Gagal memuat skenario. Coba lagi.");
         setLoadingScenario(false);
         return;
       }
 
-      setScenario({ version: data.version, content: data.content as PasswordMixScenarioContent });
+      setScenario({ id: loaded.id, version: loaded.version, content: loaded.content });
       startTimeRef.current = Date.now();
       setLoadingScenario(false);
     }
 
     loadScenario();
     return () => { cancelled = true; };
-  }, [retryKey]);
+  }, [retryKey, difficulty]);
 
   const checks = scenario?.content.checks ?? [];
   const rounds = scenario?.content.rounds ?? [];
@@ -139,6 +137,7 @@ export default function PasswordGame() {
 
       const payload = {
         clientToken,
+        scenarioId: scenario.id,
         roundPasswords: finalRoundPasswords,
         responseTimeMs: Date.now() - startTimeRef.current,
       };
@@ -180,6 +179,7 @@ export default function PasswordGame() {
   // Time up → submit what we have (current round's in-progress password included)
   useEffect(() => {
     if (timeLeft <= 0 && !hasSubmittedRef.current && scenario) {
+      play("lose");
       void finalize([...completedPasswords, password]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,6 +193,7 @@ export default function PasswordGame() {
     setTotalScore((prev) => prev + currentScore);
 
     if (currentRound < rounds.length - 1) {
+      play("correct");
       const nextRound = rounds[currentRound + 1];
       setCurrentRound(currentRound + 1);
       setPassword("");
@@ -201,6 +202,7 @@ export default function PasswordGame() {
         announce(`Round ${currentRound + 2} dari ${rounds.length}: mengamankan ${nextRound.account}`, "assertive");
       }
     } else {
+      play("win");
       void finalize(newCompleted);
     }
   };
@@ -208,6 +210,8 @@ export default function PasswordGame() {
   const minutes = String(Math.floor(timeLeft / 60)).padStart(2, "0");
   const seconds = String(timeLeft % 60).padStart(2, "0");
   const timerColor = timeLeft > 45 ? "#4ade80" : timeLeft > 20 ? "#eab308" : "#ef4444";
+  // Same threshold in all four games so "danger" reads consistently.
+  const isCritical = timeLeft <= 10 && timeLeft > 0;
 
   if (loadingScenario) {
     return (
@@ -459,6 +463,7 @@ export default function PasswordGame() {
     <div className="pw-root">
       <div ref={politeRef} aria-live="polite" role="status" className="sr-only" />
       <div ref={assertiveRef} aria-live="assertive" role="alert" className="sr-only" />
+      <DangerVignette active={isCritical} />
       {/* ── HUD ── */}
       <div className="pw-hud">
         <div className="pw-hud__left">
@@ -472,7 +477,10 @@ export default function PasswordGame() {
           <div className="pw-hud__round">
             Round {currentRound + 1}/{rounds.length}
           </div>
-          <div className="pw-hud__timer" style={{ borderColor: `${timerColor}40`, background: `${timerColor}0a` }}>
+          <div
+            className={`pw-hud__timer ${isCritical ? "game-hud__timer--critical" : ""}`}
+            style={{ borderColor: `${timerColor}40`, background: `${timerColor}0a` }}
+          >
             <Clock size={12} style={{ color: timerColor }} />
             <span style={{ color: timerColor }}>{minutes}:{seconds}</span>
           </div>
@@ -480,6 +488,7 @@ export default function PasswordGame() {
             <Zap size={11} className="pw-hud__score-icon" />
             <span>{totalScore}</span>
           </div>
+          <MuteToggle muted={muted} onToggle={toggleMuted} className="game-hud__mute" />
         </div>
       </div>
 

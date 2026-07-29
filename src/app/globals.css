@@ -125,6 +125,18 @@ body {
   80% { transform: translateX(5px); }
 }
 
+/* Heartbeat for the HUD clock in the final seconds. */
+@keyframes timerPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.11); }
+}
+
+/* Red glow breathing at the screen edges while time is critical. */
+@keyframes vignettePulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
 /* ===== INPUT FIELDS ===== */
 /* Used by the landing-page name field — was .input-neon with a cyan focus
    ring left over from the same legacy direction; re-themed to the site's
@@ -1498,6 +1510,40 @@ body {
   font-weight: 300;
 }
 
+/* Tier selector */
+.hub-card__tiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.85rem;
+}
+
+.hub-card__tier-btn {
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border-glass);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.hub-card__tier-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--card-accent);
+}
+
+.hub-card__tier-btn--active {
+  color: var(--card-accent);
+  background: color-mix(in srgb, var(--card-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--card-accent) 50%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--card-accent) 20%, transparent);
+}
+
 /* Footer */
 .hub-card__footer {
   display: flex;
@@ -2513,6 +2559,212 @@ body {
 }
 .gmail-hud__score-icon { color: #4ade80; }
 
+/* Mute toggle — shared shape across both game HUD styles (gmail-* and tfa-*). */
+.game-hud__mute {
+  display: flex; align-items: center; justify-content: center;
+  padding: 0.3rem; border-radius: 8px;
+  background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
+  color: rgba(255,255,255,0.45); cursor: pointer; transition: all 0.2s;
+}
+.game-hud__mute:hover { color: #fff; background: rgba(255,255,255,0.08); }
+.game-hud__mute:active { transform: scale(0.92); }
+
+/* ── Timer tension (final 10 seconds) ──
+   Applied on top of each game's own HUD timer class; only animates, so it
+   can't fight the inline color/border the components already set. */
+.game-hud__timer--critical { animation: timerPulse 0.85s ease-in-out infinite; }
+
+/* Full-screen red edge glow. pointer-events:none is load-bearing — this sits
+   above the whole game, and the entire point of this pass was to STOP things
+   swallowing clicks. */
+.danger-vignette {
+  position: fixed; inset: 0; z-index: 40;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(239, 68, 68, 0.28) 100%);
+  animation: vignettePulse 0.85s ease-in-out infinite;
+}
+
+/* ── Non-blocking feedback card (Phishing Net) ── */
+.feedback-card {
+  position: fixed; z-index: 50;
+  right: 1rem; bottom: 1rem;
+  width: min(24rem, calc(100vw - 2rem));
+  border-radius: 1rem; overflow: hidden; cursor: pointer;
+  transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.feedback-card__close {
+  width: 1.75rem; height: 1.75rem; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; cursor: pointer;
+}
+.feedback-card__close:active { transform: scale(0.9); }
+
+/* ── Press feedback ──
+   Scoped to GenSiaga's OWN controls. Deliberately NOT a blanket
+   `button:active` — the games' realistic Gmail/Instagram/WhatsApp mockups
+   must keep behaving like the real apps they imitate (working principle #9). */
+.gmail-reader__flag-btn:active,
+.soceng-option-btn:active,
+.tfa-result__btn:active,
+.pw-hud__back:active,
+.gmail-hud__back:active,
+.tfa-hud__back:active {
+  transform: scale(0.97);
+}
+
+/* Wrong-answer shake, reusing the existing `shake` keyframe. */
+.game-shake { animation: shake 0.45s ease; }
+
+/* ── Decoy "wrong" state — red mirror of --found. */
+.gmail-reader__flag-btn--wrong {
+  background: #fce8e6 !important; color: #c5221f !important;
+  text-decoration: line-through; opacity: 0.8;
+}
+
+/* ── Hint button (mission bar) ── */
+.gmail-mission__hint-btn {
+  display: inline-flex; align-items: center; gap: 0.3rem;
+  padding: 0.2rem 0.6rem; border-radius: var(--radius-pill);
+  border: 1px solid rgba(234, 179, 8, 0.35); background: rgba(234, 179, 8, 0.08);
+  color: #eab308; font-size: 0.66rem; font-weight: 700;
+  cursor: pointer; transition: all 0.15s ease;
+}
+.gmail-mission__hint-btn:hover:not(:disabled) { background: rgba(234, 179, 8, 0.18); }
+.gmail-mission__hint-btn:active { transform: scale(0.95); }
+.gmail-mission__hint-btn:disabled { opacity: 0.4; cursor: default; }
+.gmail-mission__hint-count { opacity: 0.75; }
+
+/* Paid hint: glow + pulse the pointed-at flag briefly. */
+.hint-glow {
+  animation: hintGlow 0.85s ease-in-out 3;
+  border-radius: 4px;
+}
+@keyframes hintGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0); }
+  50% { box-shadow: 0 0 0 4px rgba(234, 179, 8, 0.55); }
+}
+
+/* ── Floating point feedback (+150 / -50 at the click position) ── */
+.point-floater {
+  position: fixed; z-index: 60; pointer-events: none;
+  transform: translate(-50%, -100%);
+  font-family: var(--font-mono); font-size: 1rem; font-weight: 800;
+  animation: floatPoints 1s ease-out forwards;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+}
+.point-floater--gain { color: #4ade80; }
+.point-floater--loss { color: #ef4444; }
+@keyframes floatPoints {
+  from { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: 0 -46px; }
+}
+
+/* ── Confidence prompt (round already over — allowed to block) ── */
+.confidence-overlay {
+  position: fixed; inset: 0; z-index: 70;
+  display: flex; align-items: center; justify-content: center;
+  padding: 1rem; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(5px);
+}
+.confidence-card {
+  width: min(22rem, 100%);
+  border-radius: 1rem; padding: 1.5rem;
+  background: rgba(10, 14, 12, 0.97);
+  border: 1px solid var(--border-glass, rgba(255, 255, 255, 0.1));
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+  text-align: center;
+}
+.confidence-card__title { font-size: 1rem; font-weight: 700; color: #fff; margin-bottom: 0.35rem; }
+.confidence-card__subtitle { font-size: 0.76rem; color: rgba(255, 255, 255, 0.55); margin-bottom: 1.1rem; }
+.confidence-card__scale { display: flex; gap: 0.5rem; justify-content: center; }
+.confidence-card__level {
+  width: 2.6rem; height: 2.6rem; border-radius: 0.7rem;
+  border: 1px solid rgba(74, 222, 128, 0.3); background: rgba(74, 222, 128, 0.07);
+  color: #4ade80; font-family: var(--font-mono); font-size: 0.95rem; font-weight: 700;
+  cursor: pointer; transition: all 0.15s ease;
+}
+.confidence-card__level:hover { background: rgba(74, 222, 128, 0.2); border-color: rgba(74, 222, 128, 0.6); }
+.confidence-card__level:active { transform: scale(0.93); }
+.confidence-card__labels {
+  display: flex; justify-content: space-between;
+  margin-top: 0.45rem; font-size: 0.64rem; color: rgba(255, 255, 255, 0.4);
+}
+.confidence-card__skip {
+  margin-top: 1.1rem; padding: 0.4rem 1.1rem; border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.12); background: none;
+  color: rgba(255, 255, 255, 0.5); font-size: 0.72rem; cursor: pointer; transition: all 0.15s ease;
+}
+.confidence-card__skip:hover { color: #fff; border-color: rgba(255, 255, 255, 0.3); }
+
+/* ── 2FA share-request phase (someone asks for your OTP) ── */
+.tfa-request { padding: 0 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+.tfa-request__code {
+  display: flex; align-items: center; justify-content: center; gap: 0.35rem;
+  padding: 0.4rem; border-radius: 8px;
+  background: rgba(74, 222, 128, 0.08); border: 1px solid rgba(74, 222, 128, 0.25);
+  color: #4ade80; font-size: 0.7rem;
+}
+.tfa-request__code strong { font-family: var(--font-mono); letter-spacing: 0.12em; }
+.tfa-request__chat { display: flex; flex-direction: column; gap: 0.25rem; }
+.tfa-request__sender { font-size: 0.62rem; color: rgba(255, 255, 255, 0.4); padding-left: 0.2rem; }
+.tfa-request__bubble {
+  padding: 0.6rem 0.75rem; border-radius: 0 12px 12px 12px;
+  background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88); font-size: 0.78rem; line-height: 1.5;
+}
+.tfa-request__prompt {
+  text-align: center; font-size: 0.72rem; font-weight: 600;
+  color: rgba(255, 255, 255, 0.65); margin-top: 0.15rem;
+}
+.tfa-request__actions { display: flex; flex-direction: column; gap: 0.45rem; }
+.tfa-request__btn {
+  padding: 0.6rem; border-radius: 10px; font-size: 0.76rem; font-weight: 700;
+  cursor: pointer; transition: all 0.15s ease;
+}
+.tfa-request__btn:active { transform: scale(0.97); }
+.tfa-request__btn--danger {
+  border: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.08); color: #f87171;
+}
+.tfa-request__btn--danger:hover { background: rgba(239, 68, 68, 0.16); }
+.tfa-request__btn--safe {
+  border: 1px solid rgba(74, 222, 128, 0.3); background: rgba(74, 222, 128, 0.08); color: #4ade80;
+}
+.tfa-request__btn--safe:hover { background: rgba(74, 222, 128, 0.16); }
+
+/* ── Post-game debrief (results page) ── */
+.results-debrief {
+  margin-top: 1.5rem; padding: 1.25rem 1.35rem;
+  border-radius: var(--radius-lg, 1rem);
+  border: 1px solid var(--border-glass, rgba(255, 255, 255, 0.1));
+  background: var(--surface-1, rgba(255, 255, 255, 0.03));
+}
+.results-debrief__header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.85rem; }
+.results-debrief__icon { color: var(--accent-green, #4ade80); }
+.results-debrief__title { font-size: 0.95rem; font-weight: 700; color: #fff; }
+.results-debrief__ai-tag {
+  padding: 0.1rem 0.4rem; border-radius: var(--radius-pill);
+  border: 1px solid var(--border-glow, rgba(168, 85, 247, 0.4));
+  background: var(--gradient-soft, rgba(168, 85, 247, 0.12));
+  color: var(--accent-violet, #a855f7);
+  font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.05em;
+}
+.results-debrief__prose {
+  font-size: 0.87rem; line-height: 1.65; color: var(--text-primary, rgba(255, 255, 255, 0.9));
+  margin-bottom: 0.95rem;
+}
+.results-debrief__list { display: flex; flex-direction: column; gap: 0.7rem; }
+.results-debrief__item {
+  display: flex; flex-direction: column; gap: 0.2rem;
+  padding-left: 0.7rem; border-left: 2px solid rgba(239, 68, 68, 0.45);
+}
+.results-debrief__item-label {
+  font-family: var(--font-mono); font-size: 0.68rem; font-weight: 700;
+  color: #f87171; letter-spacing: 0.02em;
+}
+.results-debrief__item-text {
+  font-size: 0.82rem; line-height: 1.6; color: var(--text-secondary, rgba(255, 255, 255, 0.7));
+}
+
 /* ── Mission Brief ── */
 .gmail-mission {
   display: flex; align-items: flex-start; gap: 0.5rem;
@@ -3463,6 +3715,21 @@ body {
   font-size: 0.6rem;
   letter-spacing: 0.05em;
   vertical-align: middle;
+}
+
+.hub-recommendation__tier-tag {
+  display: inline-flex;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-glass);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.05em;
+  vertical-align: middle;
+  text-transform: uppercase;
 }
 
 .hub-recommendation__text {
