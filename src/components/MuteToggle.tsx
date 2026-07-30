@@ -19,7 +19,7 @@ export default function MuteToggle({ muted, onToggle, className }: Props) {
       title={muted ? "Nyalakan suara" : "Matikan suara"}
       aria-label={muted ? "Nyalakan suara" : "Matikan suara"}
     >
-      {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+      {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
     </button>
   );
 }
